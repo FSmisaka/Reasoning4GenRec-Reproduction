@@ -291,12 +291,13 @@ INPUT=<同上路径> PAIR_CAP=2000 DEVICE=cuda make games-diversity-analyze   # 
 Jaccard、首句模板集中度、gzip 压缩率、最相似样本对 Top-3(text=剔除 SID /
 raw=保留 SID 双视角)。早期结论: 多样性坍缩发生在 Stage 2 SFT 并延续到 RL。
 
-收集多个 step 的分析结果后，传入其所在目录即可绘制指标随 step 变化的曲线。
+传入数据集目录，即可在同一张图上比较不同 reward 的多样性指标随 step 的变化。
 
 ```bash
-.venv/bin/python -m src.analysis.diversity_curves results/diversity/Games/think_steprule
+.venv/bin/python -m src.analysis.diversity_curves results/diversity/Games
 ```
 
-默认绘制文本的成对余弦相似度和 3-gram Jaccard 相似度均值，图片保存为输入目录下的
-`diversity_curves.png`。用 `--out` 指定输出路径，或编辑
-[`src/analysis/diversity_curves.py`](src/analysis/diversity_curves.py) 的 `DEFAULT_SERIES` 选择曲线。
+[`DEFAULT_SERIES`](src/analysis/diversity_curves.py) 中每条曲线用 `subdir` 指定实验目录，
+用 `key` 指定指标。默认比较 `think_rolloutbeam` 和 `think_rolloutbeam_ngram` 的文本成对余弦相似度
+和 3-gram Jaccard 相似度均值。直接传入单个实验目录时，每个已配置指标只绘制一次。图片默认保存为输入目录下的
+`diversity_curves.png`，可用 `--out` 指定路径。
