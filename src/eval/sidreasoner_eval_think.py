@@ -20,6 +20,7 @@ think_temperature=1.5 / think_top_p=0.95 采样生成思维链):
 import copy
 import json
 import os
+from pathlib import Path
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -33,6 +34,7 @@ from src.eval.sidreasoner_metrics import (
 )
 from src.models.sidreasoner import category_phrase
 from src.train.common import resolve_category
+from src.train.sidreasoner_artifacts import artifact_paths, confirm_paths
 
 # 含 opencv 的 venv 里, vLLM v1 引擎 spawn 的子进程 re-import 入口模块时会触发
 # cv2/typing 遮蔽标准库 typing 的崩溃(Engine core initialization failed)。
@@ -120,7 +122,7 @@ def main(
 
     if result_json_data is None:
         from src.data.sid_switch import sid_suffix
-        from src.eval.result_routing import build_result_path
+        from src.eval.result_routing import build_result_path, model_step_label
 
         # 两级目录路由: results/sidreasoner/<Dataset>/think_<variant>[_temp]/<step>.json
         result_json_data = build_result_path(
@@ -130,6 +132,15 @@ def main(
             sid_sfx=sid_suffix(data_cfg),
             temperature=think_temperature,
         )
+        if model_step_label(base_model).startswith("step_"):
+            dataset = os.environ["DATASET"]
+            paths = artifact_paths(cfg, dataset)
+            if paths:
+                model_path = Path(base_model).resolve()
+                if not model_path.is_relative_to(paths["merged_dir"]):
+                    raise SystemExit(f"评测模型必须位于配置的 merged_dir 中：{paths['merged_dir']}")
+                confirm_paths(cfg, dataset, paths)
+                result_json_data = str(paths["evaluation_dir"] / Path(result_json_data).name)
     result_prefix, result_ext = os.path.splitext(result_json_data)
 
     os.environ.setdefault("FLASH_ATTENTION", "1")
@@ -414,6 +425,7 @@ def main(
             "aggregate": agg,
         }
         summary_json = f"{result_prefix}_summary{result_ext}"
+        Path(summary_json).parent.mkdir(parents=True, exist_ok=True)
         with open(summary_json, "w") as f:
             json.dump(summary, f, indent=4)
         print(f"[eval] multi-seed summary saved to {summary_json}")

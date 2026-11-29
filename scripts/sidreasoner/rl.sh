@@ -4,11 +4,38 @@
 # 并将 config/sidreasoner.py 中 rl.verl_home 指向该目录(或用
 # VERL_HOME 环境变量覆盖), 详见 README 的 SIDReasoner 小节。
 set -euo pipefail
-set -x
 cd "$(dirname "$0")/../.."
 : "${DATASET:?需要设置 DATASET=games|office|industrial}"
 
 PY=${PY:-.venv/bin/python}
+source scripts/sidreasoner/artifacts.sh
+stage3_confirm
+managed_paths=$(stage3_path checkpoint_dir train_log metrics_path hydra_dir wandb_dir)
+path_flags=()
+tee_args=()
+if [[ -n "${managed_paths}" ]]; then
+    {
+        IFS= read -r checkpoint_dir
+        IFS= read -r train_log
+        IFS= read -r metrics_path
+        IFS= read -r hydra_dir
+        IFS= read -r wandb_dir
+    } <<< "${managed_paths}"
+    for arg in "$@"; do
+        case "${arg%%=*}" in
+            *trainer.default_local_dir|*trainer.default_hdfs_dir|*trainer.experiment_name|\
+            *hydra.run.dir|*reward_kwargs.metrics_path|*reward_kwargs.ngram_n|\
+            *reward_kwargs.td_norm|*reward_kwargs.norm)
+                echo "请在 SIDReasoner config 中设置 ${arg%%=*} 对应的配置项。" >&2
+                exit 1
+                ;;
+        esac
+    done
+    path_flags=("trainer.default_local_dir=\"${checkpoint_dir}\"" "hydra.run.dir=\"${hydra_dir}\"")
+    tee_args=(-a)
+fi
+
+set -x
 VERL_HOME=${VERL_HOME:-$(${PY} -c "from config import load_config; print(load_config('sidreasoner')['rl']['verl_home'])")}
 if [[ ! -d "${VERL_HOME}/verl" ]]; then
     echo "错误: 未找到 verl fork (${VERL_HOME}/verl)。" >&2
@@ -141,7 +168,7 @@ esac
 INTERDIV_FLAGS=""
 if [[ "${INTER_DIV}" == "True" ]]; then
   read -r IQD_ENC IQD_PATH IQD_K IQD_JAC IQD_LI IQD_LF IQD_DS IQD_GAMMA \
-        IQD_SIGMA IQD_DIVLEN IQD_SEED IQD_METRICS IQD_SUCCESS IQD_REF IQD_SMOOTH IQD_TDNORM \
+        IQD_SIGMA IQD_DIVLEN IQD_SEED IQD_SUCCESS IQD_REF IQD_SMOOTH IQD_TDNORM \
         IQD_SIM IQD_NGRAM_N IQD_COMBINE IQD_JURL IQD_JMODEL IQD_JCONC \
         IQD_NICHE_DICT IQD_NICHE_LEX IQD_NICHE_SIF IQD_NICHE_METHOD \
         IQD_NICHE_EMBMODEL IQD_NICHE_EMBDEV IQD_NICHE_EMBBS \
@@ -157,7 +184,7 @@ print(enc, path, iqd.get("top_k_neighbors", 8), iqd.get("same_user_jaccard", 0.8
       iqd.get("lambda_init", 0.2), iqd.get("lambda_final", 0.0),
       iqd.get("decay_steps", 300), iqd.get("gamma", 1.0),
       iqd.get("sigma", 0.5), iqd.get("bleu_div_len", 1000),
-      iqd.get("seed", 0), iqd.get("metrics_path") or "-",
+      iqd.get("seed", 0),
       iqd.get("success_mode", "full"), iqd.get("reference_mode", "success"),
       iqd.get("bleu_smoothing", "none"), iqd.get("norm", iqd.get("td_norm", "none")),
       iqd.get("similarity", "bleu"), iqd.get("ngram_n", 1),
@@ -174,8 +201,6 @@ print(enc, path, iqd.get("top_k_neighbors", 8), iqd.get("same_user_jaccard", 0.8
       ("true" if iqd.get("niche_only_success", True) else "false"))
 EOF
 )
-  # metrics_path 用 "-" 占位避免空字段导致 read 变量错位
-  [[ "${IQD_METRICS}" == "-" ]] && IQD_METRICS=""
   # 多样性度量: INTER_DIV_METRIC(bleu|ngram|llmjudge) 覆盖 config 的 similarity
   case "${INTER_DIV_METRIC:-}" in
     "")                      ;;
@@ -276,9 +301,6 @@ EOF
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.niche_embed_batch_size=${IQD_NICHE_EMBBS}"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.niche_embed_num_threads=${IQD_NICHE_EMBTHREADS}"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.niche_only_success=${IQD_NICHE_ONLYSUCC}"
-  if [[ -n "${IQD_METRICS}" ]]; then
-    INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.metrics_path=$(pwd)/${IQD_METRICS}"
-  fi
   # 多样性奖励的产物命名携带正确性 reward: _<corr>_<metric>
   # (如 _steprule_bleu / _rolloutbeam_ngram; think 路由同名 think_<corr>_<metric>)。
   # REWARD_SUFFIX 在 beam 分支已含 _rolloutbeam[_div], 此时只追加 _<metric>。
@@ -289,18 +311,31 @@ EOF
 fi
 
 EXPERIMENT_NAME="${CATEGORY}_stage3_rl_Qwen3-1.7B${SID_SUFFIX}${REWARD_SUFFIX}"
+if [[ -n "${managed_paths}" ]]; then
+    experiment=$(${PY} -c "from config import load_config; print(load_config('sidreasoner')['rl']['artifacts']['experiment'])")
+    EXPERIMENT_NAME="${CATEGORY}_${experiment}"
+    if [[ "${USE_WANDB}" == "True" ]]; then
+        export WANDB_DIR="${wandb_dir}"
+        mkdir -p "${WANDB_DIR}"
+    fi
+else
+    train_log="./logs/${EXPERIMENT_NAME}.log"
+fi
 
-# 跨 Query 多样性奖励的指标日志: 未显式配置时按实验名隔离, 避免
-# bleu/ngram 等变体混写同一个 interdiv_metrics.jsonl
-if [[ "${INTER_DIV}" == "True" && -z "${IQD_METRICS:-}" ]]; then
-  INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.metrics_path=$(pwd)/logs/${EXPERIMENT_NAME}_interdiv_metrics.jsonl"
+# 单独传递路径参数，保留路径中的空格。
+if [[ "${INTER_DIV}" == "True" ]]; then
+    if [[ -z "${managed_paths}" ]]; then
+        metrics_path=$(${PY} -c "from config import load_config; from pathlib import Path; p=load_config('sidreasoner')['rl'].get('inter_query_diversity', {}).get('metrics_path'); print(Path(p).expanduser().resolve() if p else '')")
+        metrics_path=${metrics_path:-${PWD}/logs/${EXPERIMENT_NAME}_interdiv_metrics.jsonl}
+    fi
+    path_flags+=("+custom_reward_function.reward_kwargs.metrics_path=\"${metrics_path}\"")
 fi
 
 export PYTHONPATH="${VERL_HOME}:${PYTHONPATH:-}"
 # 注意: 不要在这里设置 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True!
 # rollout 的 vLLM sleep mode(free_cache_engine=True)依赖 CuMemAllocator 内存池,
 # 与 expandable_segments 互斥, vLLM 会在引擎初始化时直接断言报错。
-mkdir -p ./logs
+mkdir -p "$(dirname "${train_log}")"
 
 ${PY} -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
@@ -343,5 +378,5 @@ ${PY} -m verl.trainer.main_ppo \
     trainer.nnodes=${NNODES} \
     trainer.save_freq=${SAVE_FREQ} \
     trainer.test_freq=${TEST_FREQ} \
-    trainer.total_epochs=${EPOCHS} "$@" \
-    2>&1 | tee "./logs/${EXPERIMENT_NAME}.log"
+    trainer.total_epochs=${EPOCHS} ${path_flags[@]+"${path_flags[@]}"} "$@" \
+    2>&1 | tee ${tee_args[@]+"${tee_args[@]}"} "${train_log}"

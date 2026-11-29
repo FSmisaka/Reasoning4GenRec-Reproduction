@@ -98,9 +98,8 @@ make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_niche
 make games-sidreasoner-think \
     MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage3_rl_Qwen3-1.7B/global_step_100/actor_merged
 
-tmux new-session -d -s think-beam \
-'CUDA_VISIBLE_DEVICES=1 DATASET=games FROM=100 TO=1900 bash scripts/sidreasoner/think_sweep.sh \
-checkpoints/RecRL_Reasoning/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam'
+# 配置 rl.artifacts 后，批量评测该实验的合并 checkpoint（见下节）
+CUDA_VISIBLE_DEVICES=1 make tmux TARGET=games-sidreasoner-think-sweep SESSION=think-beam FROM=100 TO=1900
 
 make games-sidreasoner-metrics         # 自动取最新 think 结果, 可用 RESULT=xxx.json 指定
 make games-sidreasoner-curves          # 默认画全部: NDCG@5/10, HR@5/10
@@ -179,6 +178,37 @@ git -C "${VERL_HOME:-../SIDReasoner}" apply "$PWD/scripts/sidreasoner/verl_rewar
 ```bash
 make games-sidreasoner-rl-beam-niche ARGS="trainer.resume_mode=resume_path trainer.resume_from_path=/path/to/global_step_900"
 ```
+
+## Stage 3 实验路径与启动确认
+
+在 `config/sidreasoner.py` 中设置 `rl.artifacts.experiment`。其余 `rl.artifacts` 项配置 checkpoint、
+FSDP 合并输出、训练与 tmux 日志、Hydra/W&B 数据、配置快照、评测、多样性分析和图表的位置。
+路径可以逐项填写，也可以保留含 `{experiment}` 的模板。Reward JSONL 使用已有的
+`rl.inter_query_diversity.metrics_path`，留空时保存为训练日志同目录下的 `interdiv_metrics.jsonl`。
+
+例如先把 `rl.inter_query_diversity.ngram_n` 设为 `1`，再为每组设置不同的实验名。
+
+| `td_norm` | `rl.artifacts.experiment` 示例 |
+| --- | --- |
+| `batch_minmax` | `rolloutbeam_ngram_n1_batch_minmax` |
+| `batch_rank` | `rolloutbeam_ngram_n1_batch_rank` |
+| `group_minmax` | `rolloutbeam_ngram_n1_group_minmax` |
+
+保留 `{experiment}` 的路径模板会为这三组设置生成不同的目录。在同一份实验配置下依次运行：
+
+```bash
+make tmux TARGET=games-sidreasoner-rl-beam-ngram SESSION=train-n1-batch-minmax
+make tmux TARGET=games-sidreasoner-merge SESSION=merge-n1-batch-minmax
+make tmux TARGET=games-sidreasoner-think-sweep SESSION=eval-n1-batch-minmax
+```
+
+每次启动都先在当前终端显示完整路径，输入 `y` 才保存本次配置快照并创建 tmux 会话。
+合并模型按 `merged_dir/global_step_N/actor_merged` 保存，评测 sweep 从该目录读取。
+`make games-sidreasoner-metrics` 和训练、reward 曲线命令默认使用当前实验的结果；对其评测 JSON 运行
+多样性分析时，输出写入 `diversity_dir`。各次任务使用独立快照，可通过已有的
+`CONFIG_SNAPSHOT_SIDREASONER=/path/to/snapshot.py` 选择之前的实验配置。
+在同一张多样性图中比较这些实验时，把绘图脚本中的 `subdir` 填为各自的多样性结果目录名。
+`experiment=None` 时，直接运行旧命令仍可使用原有路径。
 
 ## Stage 3 奖励变体
 
@@ -299,5 +329,6 @@ raw=保留 SID 双视角)。早期结论: 多样性坍缩发生在 Stage 2 SFT �
 
 [`DEFAULT_SERIES`](src/analysis/diversity_curves.py) 中每条曲线用 `subdir` 指定实验目录，
 用 `key` 指定指标。默认比较 `think_rolloutbeam` 和 `think_rolloutbeam_ngram` 的文本成对余弦相似度
-和 3-gram Jaccard 相似度均值。直接传入单个实验目录时，每个已配置指标只绘制一次。图片默认保存为输入目录下的
-`diversity_curves.png`，可用 `--out` 指定路径。
+和 3-gram Jaccard 相似度均值。直接传入单个实验目录时，每个已配置指标只绘制一次。
+配置了 `rl.artifacts` 的实验使用 `figures_dir`，旧结果目录默认输出 `diversity_curves.png`。
+可用 `--out` 指定图片路径。

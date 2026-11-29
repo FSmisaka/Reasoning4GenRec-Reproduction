@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from src.eval.sidreasoner_reward_curves import C_BLUE, C_RED, SAVE_DPI, setup_style
+from src.train.sidreasoner_artifacts import artifacts_for_input
 
 import matplotlib.pyplot as plt
 
@@ -99,7 +100,14 @@ def plot_diversity_curves(folder: Path, out_path: Path | None = None) -> Path:
         raise ValueError(f"{folder} 中没有可绘制的指标数据")
     steps = sorted({step for _, _, points in curves for step, _ in points})
 
-    output = out_path or folder / "diversity_curves.png"
+    output = out_path
+    if output is None:
+        paths = artifacts_for_input(folder, "diversity_dir", include_parent=True)
+        if paths:
+            name = "diversity_curves.png" if direct_files else "diversity_comparison.png"
+            output = paths["figures_dir"] / name
+        else:
+            output = folder / "diversity_curves.png"
     if not output.suffix:
         output = output.with_suffix(".png")
     output.parent.mkdir(parents=True, exist_ok=True)

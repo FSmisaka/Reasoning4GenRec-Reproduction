@@ -33,6 +33,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 sys.path.insert(0, ".")
 
 from config import load_config  # noqa: E402
+from src.train.sidreasoner_artifacts import artifact_paths  # noqa: E402
 
 SAVE_DPI = 300
 LOGS_ROOT = "logs"
@@ -74,6 +75,12 @@ DEFAULT_SERIES = [
     {"label": "niche3", "exp": "_rolloutbeam_niche",
      "key": "niche/c3_mean", "color": C_GRAY, "ls": "-", "marker": None},
 ]
+
+EXPERIMENT_SERIES = (
+    {"label": "Correctness", "key": "critic/correctness_rewards/mean", "color": C_BLUE},
+    {"label": "Diversity", "key": "critic/diversity_rewards/mean", "color": C_RED, "ls": "--"},
+    {"label": "Total", "key": "critic/total_rewards/mean", "color": C_GRAY, "ls": "-."},
+)
 
 '''
 DEFAULT_SERIES = [
@@ -196,7 +203,13 @@ def plot_reward_curves(
         logs_root / metrics_path: JSONL 所在目录 / 显式单文件(覆盖 exp 解析)。
         figsize / xtick_every: 图尺寸与横轴刻度间隔。
     """
-    category = load_config("sidreasoner")["data"]["categories"][dataset]
+    cfg = load_config("sidreasoner")
+    category = cfg["data"]["categories"][dataset]
+    paths = artifact_paths(cfg, dataset) if results_root == "results/sidreasoner" else None
+    if paths and logs_root == LOGS_ROOT:
+        metrics_path = metrics_path or paths["metrics_path"]
+        if series is None:
+            series = EXPERIMENT_SERIES
     series = [dict(s) for s in (series if series is not None else DEFAULT_SERIES)]
 
     setup_style()
@@ -248,9 +261,8 @@ def plot_reward_curves(
     if out_path is None:
         from src.eval.result_routing import DATASET_DIRS
 
-        out_path = os.path.join(
-            results_root, DATASET_DIRS[category], "figures", "rewards.png"
-        )
+        out_dir = paths["figures_dir"] if paths else os.path.join(results_root, DATASET_DIRS[category], "figures")
+        out_path = os.path.join(out_dir, "rewards.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     fig.savefig(out_path, dpi=SAVE_DPI, bbox_inches="tight")
     plt.close(fig)

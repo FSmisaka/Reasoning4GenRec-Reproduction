@@ -135,6 +135,22 @@ CONFIG: Dict[str, Any] = {
     "rl": {
         "verl_home": "../SIDReasoner",
         "use_wandb": False,
+        # 为每个 Stage 3 实验设置不同的 experiment，例如 rolloutbeam_ngram_n1_batch_minmax。
+        # None 保留旧路径。路径可填绝对路径，也可用 {experiment}、{dataset}、
+        # {dataset_dir}（如 Games）、{category}（如 Video_Games）。相对路径以仓库根为基准。
+        "artifacts": {
+            "experiment": None,
+            "checkpoint_dir": "checkpoints/RecRL_Reasoning/{category}_{experiment}",
+            "merged_dir": "checkpoints/RecRL_Reasoning/{category}_{experiment}/merged",
+            "train_log": "logs/{category}/{experiment}/train.log",
+            "tmux_log_dir": "logs/{category}/{experiment}/tmux",
+            "hydra_dir": "logs/{category}/{experiment}/hydra",
+            "wandb_dir": "logs/{category}/{experiment}/wandb",
+            "snapshot_dir": "logs/{category}/{experiment}/config_snapshots",
+            "evaluation_dir": "results/sidreasoner/{dataset_dir}/think_{experiment}",
+            "diversity_dir": "results/diversity/{dataset_dir}/think_{experiment}",
+            "figures_dir": "results/sidreasoner/{dataset_dir}/figures/{experiment}",
+        },
         "n_gpus_per_node": 4,  # 实际卡数由 rl.sh 按所选 GPU 自动判定, 此项不生效
         "nnodes": 1,
         # ---- 算法超参(默认值 = 官方 RL_training_script.sh) ----
@@ -254,7 +270,8 @@ CONFIG: Dict[str, Any] = {
             #   塑形); mul = R * (1 + intrinsic)(多样性按比例放大正确性
             #   reward, R=0 不获得加成)。CORR/DIV/COMBINE 环境变量可覆盖。
             "combine": "add",
-            "metrics_path": None,          # 默认 embedding 同目录 interdiv_metrics.jsonl
+            # 也支持 artifacts 的路径占位符。启用 artifacts 时，None 写入 train.log 同目录。
+            "metrics_path": None,
             "log_every": 1,                 # 摘要打印间隔(batch)
             # ---- 以下仅离线提取脚本使用 ----
             "embed_batch_size": 256,

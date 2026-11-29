@@ -52,6 +52,7 @@ endif
 	games-sidreasoner-rl-beam-div office-sidreasoner-rl-beam-div industrial-sidreasoner-rl-beam-div \
 	games-sidreasoner-eval office-sidreasoner-eval industrial-sidreasoner-eval \
 	games-sidreasoner-think office-sidreasoner-think industrial-sidreasoner-think \
+	games-sidreasoner-think-sweep office-sidreasoner-think-sweep industrial-sidreasoner-think-sweep \
 	games-sidreasoner-metrics office-sidreasoner-metrics industrial-sidreasoner-metrics \
 	games-sidreasoner-merge office-sidreasoner-merge industrial-sidreasoner-merge \
 	games-sidreasoner-rl-data office-sidreasoner-rl-data industrial-sidreasoner-rl-data \
@@ -100,7 +101,7 @@ install-rl-env:
 # (外层 make 的自动选卡不转发, 避免内层误判为单卡指定)。
 tmux:
 	@test -n "$(TARGET)" || { echo "用法: make tmux TARGET=<目标> [SESSION=<会话名>]"; exit 1; }
-	CUDA_VISIBLE_DEVICES="$(CVD_CMDLINE)" bash scripts/run_in_tmux.sh "$(TARGET)" "$(SESSION)"
+	PY="$(PY)" CUDA_VISIBLE_DEVICES="$(CVD_CMDLINE)" bash scripts/run_in_tmux.sh "$(TARGET)" "$(SESSION)"
 
 games-sasrec:
 	DATASET=games $(PY) -m src.train.sasrec
@@ -171,9 +172,17 @@ endef
 
 define SIDREASONER_METRICS_TARGET
 $(1)-sidreasoner-metrics:
-	@R="$$$${RESULT:-$$$$(ls -t results/sidreasoner/$(3)/think_*/*.json results/sidreasoner/$(3)/sft*/*.json 2>/dev/null | grep -v '_seed' | head -n 1)}"; \
+	@D=$$$$($(PY) -m src.train.sidreasoner_artifacts $(1) path evaluation_dir) || exit 1; \
+	R="$$$${RESULT:-}"; \
 	if [ -z "$$$${R}" ]; then \
-		echo "未找到 results/sidreasoner/$(3)/think_*/*.json 或 $(3)/sft*/*.json, 先运行 make $(1)-sidreasoner-think"; \
+		if [ -n "$$$${D}" ]; then \
+			R=$$$$(ls -t "$$$${D}"/*.json 2>/dev/null | grep -v '_seed[0-9]*\.json$$$$' | head -n 1); \
+		else \
+			R=$$$$(ls -t results/sidreasoner/$(3)/think_*/*.json results/sidreasoner/$(3)/sft*/*.json 2>/dev/null | grep -v '_seed' | head -n 1); \
+		fi; \
+	fi; \
+	if [ -z "$$$${R}" ]; then \
+		echo "未找到评测结果，先运行 make $(1)-sidreasoner-think"; \
 		exit 1; \
 	fi; \
 	echo "metrics: $$$${R}"; \
@@ -187,7 +196,10 @@ sidreasoner-organize:
 
 define SIDREASONER_MERGE_TARGET
 $(1)-sidreasoner-merge:
-	DATASET=$(1) EVAL_INTERVAL="$$$${EVAL_INTERVAL:-100}" bash scripts/sidreasoner/merge_ckpt_all.sh
+	DATASET=$(1) PY="$(PY)" EVAL_INTERVAL="$$$${EVAL_INTERVAL:-100}" bash scripts/sidreasoner/merge_ckpt_all.sh
+
+$(1)-sidreasoner-think-sweep:
+	DATASET=$(1) PY="$(PY)" CUDA_VISIBLE_DEVICES="$(SIDR_GPUS)" bash scripts/sidreasoner/think_sweep.sh
 endef
 
 $(eval $(call SIDREASONER_TARGET,games,sft,sft))
@@ -376,7 +388,7 @@ games-sid-switch office-sid-switch industrial-sid-switch:
 #       make games-diversity-analyze [PAIR_CAP=2000 DEVICE=cuda]
 define DIVERSITY_TARGET
 $(1)-diversity-analyze:
-	$(PY) -m src.analysis.diversity_analysis $$$${INPUT:?需要 INPUT=results/sidreasoner/<D>/<variant>/<step>.json}
+	DATASET=$(1) $(PY) -m src.analysis.diversity_analysis "$$$${INPUT:?需要 INPUT=results/sidreasoner/<D>/<variant>/<step>.json}"
 endef
 
 $(eval $(call DIVERSITY_TARGET,games))

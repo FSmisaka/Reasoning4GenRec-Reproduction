@@ -48,8 +48,11 @@ import re
 import sys
 import time
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
+
+from src.train.sidreasoner_artifacts import artifacts_for_input
 
 SID_RE = re.compile(r"<[abc]_\d+>")
 WORD_RE = re.compile(r"[a-zA-Z]+(?:'[a-zA-Z]+)?|\d+")
@@ -576,6 +579,10 @@ def load_think_records(path):
 def mirror_output_path(input_path):
     """results/sidreasoner/<D>/<variant>/<f>.json ->
     results/diversity/<D>/<variant>/<f>.json"""
+    paths = artifacts_for_input(input_path, "evaluation_dir")
+    if paths:
+        relative = Path(input_path).resolve().relative_to(paths["evaluation_dir"])
+        return str(paths["diversity_dir"] / relative)
     rel = os.path.relpath(os.path.abspath(input_path),
                           os.path.abspath(THINK_ROOT))
     if rel.startswith(".."):
@@ -614,6 +621,7 @@ def main():
 
     if not os.path.exists(args.input):
         raise SystemExit(f"[diversity] 输入不存在: {args.input}")
+    out = args.out or mirror_output_path(args.input)
     device = resolve_device(args.device)
     docs, closed_frac = load_think_records(args.input)
     print(f"[diversity] {args.input}: {len(docs)} 条有效思维链"
@@ -637,8 +645,7 @@ def main():
         },
     }
 
-    out = args.out or mirror_output_path(args.input)
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
     print(f"[diversity] 分析已写入 {out}")

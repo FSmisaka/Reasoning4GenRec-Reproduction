@@ -3,7 +3,8 @@
 # 迁移自官方 merge_fsdp_ckpt_ALL.sh(改为调用本仓库的 merge_ckpt.py)
 # 用法: DATASET=games [EVAL_INTERVAL=100] [CKPT_ROOT=...] [RL_SUFFIX=...] \
 #       bash scripts/sidreasoner/merge_ckpt_all.sh
-#   CKPT_ROOT 未设置时按 DATASET + 当前 SID 集后缀 + RL_SUFFIX 自动推导:
+#   配置了 rl.artifacts 时使用其中的 checkpoint_dir 和 merged_dir。
+#   旧模式下 CKPT_ROOT 未设置时按 DATASET + 当前 SID 集后缀 + RL_SUFFIX 推导:
 #   checkpoints/RecRL_Reasoning/<Category>_stage3_rl_Qwen3-1.7B[_own][RL_SUFFIX]
 #   RL_SUFFIX 用于非默认 reward 的 Stage 3 产物(与 rl.sh 实验名后缀一致;
 #   rollout_beam -> _rolloutbeam, rollout_beam_div -> _rolloutbeam_div;
@@ -12,6 +13,24 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 PY=${PY:-.venv/bin/python}
+merged_dir=""
+if [[ -n "${DATASET:-}" ]]; then
+  source scripts/sidreasoner/artifacts.sh
+  stage3_confirm
+  managed_paths=$(stage3_path checkpoint_dir merged_dir)
+  if [[ -n "${managed_paths}" ]]; then
+    {
+      IFS= read -r checkpoint_dir
+      IFS= read -r merged_dir
+    } <<< "${managed_paths}"
+    if [[ -n "${RL_SUFFIX:-}" ||
+          ( -n "${CKPT_ROOT:-}" && "$(cd "${CKPT_ROOT}" && pwd -P)" != "${checkpoint_dir}" ) ]]; then
+      echo "已启用 rl.artifacts，请在 config 中设置 checkpoint_dir 和 merged_dir。" >&2
+      exit 1
+    fi
+    CKPT_ROOT=${checkpoint_dir}
+  fi
+fi
 if [[ -z "${CKPT_ROOT:-}" ]]; then
   : "${DATASET:?需要 DATASET 或 CKPT_ROOT 二者之一}"
   CATEGORY=$(${PY} -c "from config import load_config; import os; print(load_config('sidreasoner')['data']['categories'][os.environ['DATASET']])")
@@ -45,12 +64,15 @@ if [[ ${#matches[@]} -eq 0 ]]; then
     exit 1
 fi
 
-for entry in $(printf '%s\n' "${matches[@]}" | sort -t: -k1,1n); do
+while IFS= read -r entry; do
     step="${entry%%:*}"
     actor_dir="${entry#*:}"
     output_dir="${actor_dir}_merged"
+    if [[ -n "${merged_dir}" ]]; then
+        output_dir="${merged_dir}/global_step_${step}/actor_merged"
+    fi
     echo "merging step ${step}: ${actor_dir} -> ${output_dir}"
     ${PY} scripts/sidreasoner/merge_ckpt.py \
         --checkpoint "${actor_dir}" --output-dir "${output_dir}"
-done
+done < <(printf '%s\n' "${matches[@]}" | sort -t: -k1,1n)
 echo "all merges completed."

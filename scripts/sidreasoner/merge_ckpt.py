@@ -21,7 +21,6 @@ from pathlib import Path
 
 
 def _ensure_verl():
-    sys.path.insert(0, os.getcwd())
     from config import load_config
 
     verl_home = os.environ.get("VERL_HOME") or load_config("sidreasoner")[
@@ -51,7 +50,7 @@ def _parse_args() -> argparse.Namespace:
         "--output-dir",
         type=str,
         default=None,
-        help="Defaults to <checkpoint>/actor_merged.",
+        help="Defaults to the configured merged_dir, or <checkpoint>/actor_merged.",
     )
     parser.add_argument("--trust-remote-code", action="store_true")
     parser.add_argument("--use-cpu-init", action="store_true")
@@ -69,9 +68,7 @@ def _resolve_actor_dir(checkpoint: Path) -> Path:
 
 def main() -> None:
     args = _parse_args()
-    _ensure_verl()
-    from verl.model_merger.base_model_merger import ModelMergerConfig
-    from verl.model_merger.fsdp_model_merger import FSDPModelMerger
+    sys.path.insert(0, os.getcwd())
 
     checkpoint_path = Path(args.checkpoint).expanduser().resolve()
     actor_dir = _resolve_actor_dir(checkpoint_path)
@@ -79,14 +76,26 @@ def main() -> None:
     if args.output_dir:
         output_dir = Path(args.output_dir).expanduser().resolve()
     else:
-        output_dir = actor_dir.parent / f"{actor_dir.name}_merged"
-    output_dir.mkdir(parents=True, exist_ok=True)
+        from src.train.sidreasoner_artifacts import artifacts_for_input
+
+        paths = artifacts_for_input(actor_dir, "checkpoint_dir", confirm=True)
+        if paths:
+            step_dir = actor_dir.parent.relative_to(paths["checkpoint_dir"])
+            output_dir = paths["merged_dir"] / step_dir / "actor_merged"
+        else:
+            output_dir = actor_dir.parent / "actor_merged"
 
     hf_dir = actor_dir / "huggingface"
     if not hf_dir.is_dir():
         raise FileNotFoundError(
             f"Expected Hugging Face config files under {hf_dir}"
         )
+
+    _ensure_verl()
+    from verl.model_merger.base_model_merger import ModelMergerConfig
+    from verl.model_merger.fsdp_model_merger import FSDPModelMerger
+
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     config = ModelMergerConfig(
         operation="merge",

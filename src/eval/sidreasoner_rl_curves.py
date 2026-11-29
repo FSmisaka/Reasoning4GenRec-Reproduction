@@ -36,6 +36,7 @@ sys.path.insert(0, ".")
 from config import load_config  # noqa: E402
 from src.eval.result_routing import DATASET_DIRS, RESULT_ROOT  # noqa: E402
 from src.eval.sidreasoner_metrics import compute_metrics, load_item_names  # noqa: E402
+from src.train.sidreasoner_artifacts import artifact_paths  # noqa: E402
 
 SAVE_DPI = 300
 
@@ -210,6 +211,7 @@ def plot_rl_metric(
     cfg = load_config("sidreasoner")
     category = cfg["data"]["categories"][dataset]
     ds_dir = DATASET_DIRS[category]
+    paths = artifact_paths(cfg, dataset) if root is None else None
     root = root or RESULT_ROOT
     info_file = os.path.join(
         cfg["data"]["root"], "info", f"{category}_5_2016-10-2018-11.txt"
@@ -217,6 +219,9 @@ def plot_rl_metric(
     item_names = load_item_names(info_file)
 
     metric_key = normalize_metric(metric)
+    if paths and series is None:
+        series = [{"label": cfg["rl"]["artifacts"]["experiment"],
+                   "subdir": paths["evaluation_dir"], "color": C_BLUE}]
     series = [dict(s) for s in (series if series is not None else DEFAULT_SERIES)]
 
     setup_style()
@@ -225,10 +230,10 @@ def plot_rl_metric(
     all_steps = []
     plotted = 0
     for s in series:
-        pts = series_points(os.path.join(root, ds_dir, s["subdir"]),
-                            item_names, metric_key)
+        source = os.path.join(root, ds_dir, s["subdir"])
+        pts = series_points(source, item_names, metric_key)
         if not pts:
-            print(f"[warn] {ds_dir}/{s['subdir']}: 没有 {metric_key} 可用的 step 文件, 跳过该折线")
+            print(f"[warn] {source}: 没有 {metric_key} 可用的 step 文件, 跳过该折线")
             continue
         steps = [p[0] for p in pts]
         vals = [p[1] for p in pts]
@@ -245,7 +250,7 @@ def plot_rl_metric(
                             color=s.get("color", C_GOLD), alpha=0.15, lw=0)
         ci_txt = (f", 95%CI 半宽~{(uppers[0] - lowers[0]) / 2:.4f}"
                   if lowers[0] is not None else "")
-        print(f"[{ds_dir}/{s['subdir']}] {len(pts)} 个点: "
+        print(f"[{source}] {len(pts)} 个点: "
               f"step {steps[0]}-{steps[-1]}, {metric_key} "
               f"{min(vals):.4f}~{max(vals):.4f}{ci_txt}")
         plotted += 1
@@ -281,7 +286,8 @@ def plot_rl_metric(
                frameon=False, columnspacing=1.4, handlelength=1.8)
 
     if out_path is None:
-        out_path = os.path.join(root, ds_dir, "figures", f"{metric_key}.png")
+        out_dir = paths["figures_dir"] if paths else os.path.join(root, ds_dir, "figures")
+        out_path = os.path.join(out_dir, f"{metric_key}.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     fig.savefig(out_path, dpi=SAVE_DPI, bbox_inches="tight")
     plt.close(fig)

@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import mean
 
 from src.eval.sidreasoner_reward_curves import C_BLUE, C_RED, SAVE_DPI, setup_style
+from src.train.sidreasoner_artifacts import artifacts_for_input
 
 import matplotlib.pyplot as plt
 from matplotlib.ticker import PercentFormatter
@@ -115,10 +116,12 @@ def main() -> None:
     ]
     try:
         stats = collect_cot_stats(folder)
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        paths = artifacts_for_input(folder, "evaluation_dir")
+        output_dir = paths["figures_dir"] if paths else OUTPUT_DIR
+        output_dir.mkdir(parents=True, exist_ok=True)
         stem = f"{folder.parent.name}_{folder.name}_cot_length"
-        json_path = OUTPUT_DIR / f"{stem}.json"
-        png_path = OUTPUT_DIR / f"{stem}.png"
+        json_path = output_dir / f"{stem}.json"
+        png_path = output_dir / f"{stem}.png"
         plot_cot_stats(stats, series, f"{folder.parent.name} · Stage 3 RL", png_path)
         json_path.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as exc:

@@ -8,7 +8,7 @@
 # 常用操作:
 #   接回查看   tmux attach -t <会话名>     (退出 attach 不影响任务: Ctrl-b 再按 d)
 #   会话列表   tmux ls                     (断线重连后先执行它找回会话)
-#   离线看日志 tail -f logs/<会话名>.log
+#   离线看日志 tail -f <启动时显示的日志路径>
 #   结束任务   tmux kill-session -t <会话名>
 set -euo pipefail
 # 本脚本位于 <repo>/scripts/ 下(一层), 回到仓库根目录
@@ -48,18 +48,43 @@ if tmux has-session -t "=${session}" 2>/dev/null; then
     exit 1
 fi
 
+# 在当前终端确认路径，确认后才把固定配置交给后台任务。
+case "${target}" in
+    *-sidreasoner-rl-data) ;;
+    *-sidreasoner-rl|*-sidreasoner-rl-*|*-sidreasoner-merge|*-sidreasoner-think-sweep|\
+    *-sidreasoner-think|*-sidreasoner-metrics|*-sidreasoner-curves|\
+    *-sidreasoner-reward-curves|*-diversity-analyze)
+        PY=${PY:-.venv/bin/python}
+        DATASET=${target%%-*}
+        source scripts/sidreasoner/artifacts.sh
+        case "${target}" in
+            *-sidreasoner-rl|*-sidreasoner-rl-*|*-sidreasoner-merge|*-sidreasoner-think-sweep)
+                stage3_confirm --require --session "${session}" ;;
+            *) stage3_confirm --session "${session}" ;;
+        esac
+        log_dir=$(stage3_path tmux_log_dir)
+        if [[ -n "${log_dir}" ]]; then
+            log="${log_dir}/${session}.log"
+        fi
+        ;;
+esac
+
 # tmux 服务端不继承当前客户端的命令行环境变量,
 # 这里显式转发本项目相关的变量到内层 make
-cmd="env"
+cmd_args=(env)
 for v in CUDA_VISIBLE_DEVICES CUDA_LIST NGPUS_WANT MASTER_PORT DATASET VERL_HOME \
-         PY MODEL RESULT CKPT_ROOT EVAL_INTERVAL SID FORCE \
+         PY MODEL RESULT CKPT_ROOT RL_SUFFIX EVAL_INTERVAL SID SID_SET ASSUME FORCE \
+         ARGS FROM TO INPUT OUT PAIR_CAP DEVICE TOP SEED THINK_TEMPERATURE SAVE_PER_SEED \
          REWARD INTER_DIV INTER_DIV_METRIC CORR DIV COMBINE \
+         JUDGE_URL JUDGE_MODEL JUDGE_CONCURRENCY \
+         CONFIG_SNAPSHOT_SIDREASONER SIDREASONER_ARTIFACTS_CONFIRMED \
          USE_MEGATRON USE_SGLANG PIP_INDEX_URL; do
     if [[ -n "${!v:-}" ]]; then
-        cmd+=" ${v}=$(printf %q "${!v}")"
+        cmd_args+=("${v}=${!v}")
     fi
 done
-cmd+=" bash '$(pwd)/scripts/run_in_tmux.sh' --inner '${target}' '${log}'"
+cmd_args+=(bash "${PWD}/scripts/run_in_tmux.sh" --inner "${target}" "${log}")
+printf -v cmd '%q ' "${cmd_args[@]}"
 
 tmux new-session -d -s "${session}" "${cmd}"
 
