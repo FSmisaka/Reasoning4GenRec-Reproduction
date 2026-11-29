@@ -1,7 +1,7 @@
 """Score a Stage 2 rollout cache and report group statistics and real CoT comparisons."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 import importlib.util
 from itertools import combinations
@@ -284,10 +284,70 @@ class RewardStats:
         }
 
 
+@dataclass
+class NicheProbeStats:
+    totals: Counter = field(default_factory=Counter)
+    samples: Counter = field(default_factory=Counter)
+
+    def add(self, metric, value):
+        self.totals[metric] += value
+        self.samples[metric] += 1
+
+    def mean(self, metric):
+        n = self.samples[metric]
+        return self.totals[metric] / n if n else None
+
+    def add_count_and_fraction(self, label, count, denominator):
+        self.add(f"{label}_count", count)
+        if denominator:
+            self.add(f"{label}_fraction", count / denominator)
+
+    def add_group(self, probe_rows):
+        history_count = probe_rows[0]["history_niche_item_count"]
+        self.add("history_niche_item_count", history_count)
+        self.add("history_without_niche_query", history_count == 0)
+        for row in probe_rows:
+            cot = row["cot_counts"]
+            if cot is None:
+                continue
+            self.add_count_and_fraction(
+                "outside_history_niche_sid", cot["outside_history_niche_sid_count"],
+                cot["niche_sid_count"],
+            )
+            self.add_count_and_fraction(
+                "hallucinated_sid", cot["hallucinated_sid_count"], cot["complete_sid_count"],
+            )
+            sentence_counts = cot["sentence_counts"]
+            valid_sentences = sum(sentence_counts.values())
+            for label, count in sentence_counts.items():
+                self.add_count_and_fraction(f"{label}_sentence", count, valid_sentences)
+
+    def summary(self):
+        return {
+            "n_cots": self.samples["hallucinated_sid_count"],
+            "d1": {
+                "outside_history_niche_sid_count_mean": self.mean("outside_history_niche_sid_count"),
+                "outside_history_niche_sid_fraction_mean": self.mean("outside_history_niche_sid_fraction"),
+                "history_niche_item_count_mean": self.mean("history_niche_item_count"),
+                "history_without_niche_query_fraction": self.mean("history_without_niche_query"),
+                "hallucinated_sid_count_mean": self.mean("hallucinated_sid_count"),
+                "hallucinated_sid_fraction_mean": self.mean("hallucinated_sid_fraction"),
+                "cots_with_niche_sids": self.samples["outside_history_niche_sid_fraction"],
+                "cots_with_complete_sids": self.samples["hallucinated_sid_fraction"],
+            },
+            "d2": {
+                f"{label}_sentence_{metric}_mean": self.mean(f"{label}_sentence_{metric}")
+                for label in ("niche_only", "popular_only", "mixed")
+                for metric in ("count", "fraction")
+            } | {"cots_with_valid_sid_sentences": self.samples["niche_only_sentence_fraction"]},
+        }
+
+
 def analyze(batches, meta, score, reward, case_seed):
     counts = defaultdict(int)
     fields = {"diversity": "intrinsic", "correctness": "base_reward", "total": "score"}
     stats = {component: RewardStats() for component in fields}
+    niche_stats = NicheProbeStats() if reward == "niche" else None
     eligible_means, eligible_stds, cases = [], [], []
     rng = random.Random(case_seed)
 
@@ -307,6 +367,8 @@ def analyze(batches, meta, score, reward, case_seed):
 
         for group in groups:
             counts["queries"] += 1
+            if niche_stats is not None:
+                niche_stats.add_group([results[i]["niche_probe"] for i in group])
             has_reference_diagnostics = any("n_refs" in results[i] for i in group)
             counts["queries_with_diagnostics"] += has_reference_diagnostics
             valid = [i for i in group if eligible(results[i])]
@@ -356,6 +418,8 @@ def analyze(batches, meta, score, reward, case_seed):
         "queries_with_diagnostics": counts["queries_with_diagnostics"],
     })
     specific = {}
+    if niche_stats is not None:
+        specific = niche_stats.summary()
     if reward == "ngram":
         total = counts["ngram_pairs"]
         specific["zero_overlap"] = {

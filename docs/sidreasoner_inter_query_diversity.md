@@ -506,6 +506,18 @@ JSONL 逐 batch 追加 `niche/c1_mean|c2_mean|c3_mean`(分量均值)、
 注意开着 `niche_only_success`(默认)时, 失败行的 `td` 与 `niche_*`
 恒为 0(它们本来也拿不到 intrinsic), 看诊断请用 `td_ok`(`td_success_mean`)。
 
+离线 niche reward probe 在 `reward_specific.d1` 中报告历史外小众 SID 的数量和比例、
+历史小众物品数、无历史小众物品的 query 比例，以及幻觉 SID 的数量和比例。
+历史物品按 item ID 去重，每个 query 计一次。CoT 内按完整 SID 三元组去重，
+用 `popularity.json` 中由 `index.json` 生成的映射识别幻觉 SID。
+历史外比例以 CoT 内能识别的小众 SID 数为分母，幻觉比例以 CoT 内全部完整 SID 数为分母。
+
+`reward_specific.d2` 报告纯小众、纯大众和混合句的数量和比例。
+句子按压缩空白后的文本去重，使用句内非幻觉 SID 分类，三个比例共用含至少一个非幻觉 SID 的句子数作分母。
+CoT 指标覆盖所有可提取的非空 CoT，包含推荐失败的 rollout。
+数量均值包含零。各比例先逐 CoT 计算，再对分母大于零的样本取平均，没有样本时输出 `null`。
+报告同时提供各比例的样本数。
+
 实测口径(Video_Games SFT CoT + tfidf 变体, 200 行抽样): c1 可计算 73%
 (历史含 niche 物品的行占比), c2 可计算 ~19%(mixed 句剔除后同时有两种
 句子的 CoT), c3 可计算 77%。注意 **c1/c2 不依赖邻居 Reference**(K_q=0 时

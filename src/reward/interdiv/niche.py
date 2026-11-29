@@ -288,31 +288,46 @@ class NicheDiversityScorer:
         return items
 
     def classify_sentences(self, cot: str):
-        """返回 (niche 句集合, popular 句集合)。
+        """返回 c2 使用的 (纯小众句集合, 纯大众句集合)。"""
+        niche_sents, pop_sents, _ = self._partition_sentences(cot)
+        return niche_sents, pop_sents
 
-        - 句子 = 按 [.!?]/换行切分后的最小单位, 需包含 >=1 个完整 SID 三元组;
-        - 句内物品全部 niche -> niche 侧; 全部大众 -> popular 侧;
-          mixed(同句混含) -> 两侧都剔除(避免与自身算 sim=1 拉低 reward);
-        - 集合语义: 同一句子多次出现只计一次(按压缩空白后的文本去重)。
-        """
-        niche_sents, pop_sents = set(), set()
-        for sent in split_sentences(cot or ""):
-            if not SID_TRIPLET_RE.search(sent):
-                continue
-            items = {
-                self.sid_to_item.get(s)
-                for s in SID_TRIPLET_RE.findall(sent)
-            }
-            items.discard(None)
+    def _partition_sentences(self, cot: str):
+        """按已知 SID 分为纯小众、纯大众和混合句，按压缩空白后的文本去重。"""
+        niche_sents, pop_sents, mixed_sents = set(), set(), set()
+        for sent in split_sentences(cot):
+            items = self.resolve_items(sent)
             if not items:
                 continue
             key = " ".join(sent.split())
-            n_niche = sum(1 for i in items if i in self.niche_items)
-            if n_niche == len(items):
+            niche = items & self.niche_items
+            if niche == items:
                 niche_sents.add(key)
-            elif n_niche == 0:
+            elif not niche:
                 pop_sents.add(key)
-        return niche_sents, pop_sents
+            else:
+                mixed_sents.add(key)
+        return niche_sents, pop_sents, mixed_sents
+
+    def probe_cot_counts(self, cot: str, niche_history: frozenset[int]) -> dict:
+        """离线探针的 CoT 计数，SID 按完整三元组去重。"""
+        sids = set(SID_TRIPLET_RE.findall(cot))
+        known = sids & self.sid_to_item.keys()
+        niche = {sid for sid in known if self.sid_to_item[sid] in self.niche_items}
+        niche_sents, popular_sents, mixed_sents = self._partition_sentences(cot)
+        return {
+            "complete_sid_count": len(sids),
+            "niche_sid_count": len(niche),
+            "outside_history_niche_sid_count": sum(
+                self.sid_to_item[sid] not in niche_history for sid in niche
+            ),
+            "hallucinated_sid_count": len(sids) - len(known),
+            "sentence_counts": {
+                "niche_only": len(niche_sents),
+                "popular_only": len(popular_sents),
+                "mixed": len(mixed_sents),
+            },
+        }
 
     @staticmethod
     def extract_summary(cot: str) -> str:

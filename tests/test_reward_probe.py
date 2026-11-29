@@ -1,14 +1,16 @@
 """Exercise Stage 2 cache replay with test split keys and real reward functions."""
 
 import json
+from collections import Counter
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from src.data.sidreasoner_niche_preprocess import build_popularity
 from src.eval.sidreasoner_reward_probe import analyze, configure_reward, main
 from src.eval.sidreasoner_rollout_cache import CACHE_VERSION, generate_batch
-from src.reward.sid_rewards.base import BEAM_SEP
+from src.reward.sid_rewards.base import BEAM_SEP, extract_sid_tokens
 
 GT = "<a_1><b_2><c_3>"
 MISS = "<a_1><b_2><c_4>"
@@ -109,6 +111,88 @@ def test_probe_replays_test_split_with_rollout_beam(tmp_path, monkeypatch):
     scaled_report = json.loads(scaled.read_text())
     assert scaled_report["meta"]["settings"]["diversity"]["td_norm"] == "batch_minmax"
     assert scaled_report["cases"][1]["td_used"] == 0.0
+
+
+def test_niche_probe_reports_sid_and_sentence_statistics(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATASET", "games")
+    monkeypatch.setenv("SID_SET", "official")
+    popular, rare, outside, fake, second_fake = [f"<a_{i}><b_0><c_0>" for i in range(5)]
+    index = tmp_path / "Video_Games.index.json"
+    index.write_text(json.dumps({
+        str(i): extract_sid_tokens(sid) for i, sid in enumerate([popular, rare, outside, GT])
+    }))
+    popularity = tmp_path / "popularity.json"
+    popularity.write_text(json.dumps(build_popularity(index, Counter({0: 10, 3: 9}), niche_frac=0.5)))
+    lexstats = tmp_path / "cot_lexstats.json"
+    lexstats.write_text("{}")
+    embeddings = tmp_path / "users.npz"
+    np.savez(
+        embeddings, split=["test"] * 3, index=[0, 1, 2],
+        embeddings=np.eye(3), history_items=[[1, 1, 1], [0, 0, 0], [1, 2, 2]],
+    )
+
+    niche_sentence = f"One rare example is {rare} with {fake} and {outside}."
+    mixed_sentence = f"Compare {outside} with {popular} side by side."
+    popular_sentence = f"The popular option here is {popular}."
+    repeated_niche_sentence = niche_sentence.replace(" ", "  ")
+    all_sentence_types = (
+        f"{niche_sentence} {repeated_niche_sentence} {mixed_sentence} {popular_sentence} Only {fake} here."
+    )
+    queries = [
+        query(0, [
+            (all_sentence_types, GT, [GT]),
+            (f"Observe {rare}.", MISS, [MISS]),
+        ]),
+        query(1, [(f"Unknown codes {fake} and {second_fake}.", GT, [GT]), (SHARED, GT, [GT])]),
+        query(2, [(SHARED, GT, [GT]), (f"{popular_sentence} {mixed_sentence}", GT, [GT])]),
+    ]
+    queries[1]["rollouts"][1]["solution_str"] = f"<think> Unclosed CoT mentions {outside}"
+    meta = {
+        "cache_version": CACHE_VERSION, "category": "Video_Games", "sid_suffix": "",
+        "model": "unused", "rollout_n": 2, "sid_length": 3, "n_queries": 3,
+    }
+    cache = tmp_path / "cache.jsonl"
+    cache.write_text(json.dumps({"meta": meta}) + "\n" + json.dumps({"queries": queries}) + "\n")
+    cfg = {
+        "data": {"categories": {"games": "Video_Games"}},
+        "rl": {"inter_query_diversity": {
+            "user_embedding_path": str(embeddings), "niche_dict_path": str(popularity),
+            "niche_lexstats_path": str(lexstats), "niche_summary_method": "tfidf",
+        }},
+    }
+    encoded = []
+
+    def encode(self, texts):
+        encoded.extend(texts)
+        return np.ones((len(texts), 1))
+
+    monkeypatch.setattr("src.reward.interdiv.niche.BgeSentenceEncoder.encode", encode)
+    output = main([
+        "--cache", str(cache), "--diversity", "niche", "--correctness", "rollout-beam",
+        "--out", str(tmp_path / "niche.json"),
+    ], cfg)
+    specific = json.loads(output.read_text())["reward_specific"]
+    assert specific["n_cots"] == 5
+    assert specific["d1"] == pytest.approx({
+        "outside_history_niche_sid_count_mean": 1 / 5,
+        "outside_history_niche_sid_fraction_mean": 1 / 6,
+        "history_niche_item_count_mean": 1,
+        "history_without_niche_query_fraction": 1 / 3,
+        "hallucinated_sid_count_mean": 3 / 5,
+        "hallucinated_sid_fraction_mean": 5 / 16,
+        "cots_with_niche_sids": 3,
+        "cots_with_complete_sids": 4,
+    })
+    assert specific["d2"] == pytest.approx({
+        "niche_only_sentence_count_mean": 2 / 5,
+        "niche_only_sentence_fraction_mean": 4 / 9,
+        "popular_only_sentence_count_mean": 2 / 5,
+        "popular_only_sentence_fraction_mean": 5 / 18,
+        "mixed_sentence_count_mean": 2 / 5,
+        "mixed_sentence_fraction_mean": 5 / 18,
+        "cots_with_valid_sid_sentences": 3,
+    })
+    assert sorted(encoded) == sorted([niche_sentence, popular_sentence])
 
 
 @pytest.mark.parametrize(("args", "missing"), [

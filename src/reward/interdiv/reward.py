@@ -442,6 +442,15 @@ class InterQueryDiversityAddon:
             # 只有 c3 归 0), 整 batch 一次性提交(句向量批量前向)
             niche_jobs = []
             for q_i, key in enumerate(keys):
+                if probe:
+                    niche_history = history_sets[q_i] & self.scorer.niche_items
+                    for r in groups[key]:
+                        cot = cots[r]
+                        results[r]["niche_probe"] = {
+                            "history_niche_item_count": len(niche_history),
+                            "cot_counts": self.scorer.probe_cot_counts(cot, niche_history)
+                            if cot else None,
+                        }
                 for r in groups[key]:
                     # 失败 rollout 的 intrinsic 恒为 0(I=0), d 用不到;
                     # 默认跳过它们的 c1/c2/c3(主要成本是 BGE 句向量)
