@@ -517,6 +517,9 @@ JSONL 逐 batch 追加 `niche/c1_mean|c2_mean|c3_mean`(分量均值)、
 CoT 指标覆盖所有可提取的非空 CoT，包含推荐失败的 rollout。
 数量均值包含零。各比例先逐 CoT 计算，再对分母大于零的样本取平均，没有样本时输出 `null`。
 报告同时提供各比例的样本数。
+`reward_specific.d2.cots_missing_niche_or_popular_sentence_fraction` 以 `n_cots` 为分母，
+统计缺少纯小众句或纯大众句的 CoT 占比。两类句子都缺失的 CoT 只计一次，
+包括没有任何非幻觉 SID 的 CoT。`n_cots` 为零时输出 `null`。
 
 实测口径(Video_Games SFT CoT + tfidf 变体, 200 行抽样): c1 可计算 73%
 (历史含 niche 物品的行占比), c2 可计算 ~19%(mixed 句剔除后同时有两种

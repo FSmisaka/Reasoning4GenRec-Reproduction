@@ -318,6 +318,10 @@ class NicheProbeStats:
                 "hallucinated_sid", cot["hallucinated_sid_count"], cot["complete_sid_count"],
             )
             sentence_counts = cot["sentence_counts"]
+            self.add(
+                "missing_niche_or_popular_sentence",
+                sentence_counts["niche_only"] == 0 or sentence_counts["popular_only"] == 0,
+            )
             valid_sentences = sum(sentence_counts.values())
             for label, count in sentence_counts.items():
                 self.add_count_and_fraction(f"{label}_sentence", count, valid_sentences)
@@ -339,7 +343,12 @@ class NicheProbeStats:
                 f"{label}_sentence_{metric}_mean": self.mean(f"{label}_sentence_{metric}")
                 for label in ("niche_only", "popular_only", "mixed")
                 for metric in ("count", "fraction")
-            } | {"cots_with_valid_sid_sentences": self.samples["niche_only_sentence_fraction"]},
+            } | {
+                "cots_with_valid_sid_sentences": self.samples["niche_only_sentence_fraction"],
+                "cots_missing_niche_or_popular_sentence_fraction": self.mean(
+                    "missing_niche_or_popular_sentence"
+                ),
+            },
         }
 
 

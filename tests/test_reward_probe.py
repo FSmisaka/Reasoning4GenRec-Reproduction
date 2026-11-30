@@ -191,6 +191,7 @@ def test_niche_probe_reports_sid_and_sentence_statistics(tmp_path, monkeypatch):
         "mixed_sentence_count_mean": 2 / 5,
         "mixed_sentence_fraction_mean": 5 / 18,
         "cots_with_valid_sid_sentences": 3,
+        "cots_missing_niche_or_popular_sentence_fraction": 4 / 5,
     })
     assert sorted(encoded) == sorted([niche_sentence, popular_sentence])
 
