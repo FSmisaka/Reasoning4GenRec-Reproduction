@@ -206,10 +206,12 @@ def plot_reward_curves(
     cfg = load_config("sidreasoner")
     category = cfg["data"]["categories"][dataset]
     paths = artifact_paths(cfg, dataset) if results_root == "results/sidreasoner" else None
-    if paths and logs_root == LOGS_ROOT:
-        metrics_path = metrics_path or paths["metrics_path"]
-        if series is None:
+    if paths and logs_root == LOGS_ROOT and metrics_path is None and series is None:
+        if paths["metrics_path"].is_file():
+            metrics_path = paths["metrics_path"]
             series = EXPERIMENT_SERIES
+        else:
+            paths = None  # 旧日志生成的图仍写入原图表目录
     series = [dict(s) for s in (series if series is not None else DEFAULT_SERIES)]
 
     setup_style()

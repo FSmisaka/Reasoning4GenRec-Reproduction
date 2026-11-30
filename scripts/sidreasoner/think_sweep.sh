@@ -20,16 +20,11 @@ FROM=${FROM:-999999}
 TO=${TO:-0}
 PY=${PY:-.venv/bin/python}
 source scripts/sidreasoner/artifacts.sh
-stage3_confirm
-merged_dir=$(stage3_path merged_dir)
-if [[ -n "${merged_dir}" ]]; then
-    if [[ -n "${1:-}" && "$(cd "$1" && pwd -P)" != "${merged_dir}" ]]; then
-        echo "已启用 rl.artifacts，请在 config 中设置 merged_dir。" >&2
-        exit 1
-    fi
-    ROOT_DIR=${merged_dir}
-else
-    ROOT_DIR=${1:?用法: DATASET=games bash scripts/sidreasoner/think_sweep.sh <模型实验目录>}
+ROOT_DIR=${1:-${CKPT_ROOT:-}}
+if [[ -z "${ROOT_DIR}" ]]; then
+    stage3_confirm
+    ROOT_DIR=$(stage3_path merged_dir)
+    : "${ROOT_DIR:?请传入实验目录、设置 CKPT_ROOT 或配置 rl.artifacts.merged_dir}"
 fi
 
 # ---- 快照 config, 本 sweep 全程固定 ----

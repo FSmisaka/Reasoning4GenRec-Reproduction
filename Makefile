@@ -172,12 +172,13 @@ endef
 
 define SIDREASONER_METRICS_TARGET
 $(1)-sidreasoner-metrics:
-	@D=$$$$($(PY) -m src.train.sidreasoner_artifacts $(1) path evaluation_dir) || exit 1; \
-	R="$$$${RESULT:-}"; \
+	@R="$$$${RESULT:-}"; \
 	if [ -z "$$$${R}" ]; then \
+		D=$$$$($(PY) -m src.train.sidreasoner_artifacts $(1) path evaluation_dir) || exit 1; \
 		if [ -n "$$$${D}" ]; then \
 			R=$$$$(ls -t "$$$${D}"/*.json 2>/dev/null | grep -v '_seed[0-9]*\.json$$$$' | head -n 1); \
-		else \
+		fi; \
+		if [ -z "$$$${R}" ]; then \
 			R=$$$$(ls -t results/sidreasoner/$(3)/think_*/*.json results/sidreasoner/$(3)/sft*/*.json 2>/dev/null | grep -v '_seed' | head -n 1); \
 		fi; \
 	fi; \

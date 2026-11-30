@@ -135,10 +135,7 @@ def main(
         if model_step_label(base_model).startswith("step_"):
             dataset = os.environ["DATASET"]
             paths = artifact_paths(cfg, dataset)
-            if paths:
-                model_path = Path(base_model).resolve()
-                if not model_path.is_relative_to(paths["merged_dir"]):
-                    raise SystemExit(f"评测模型必须位于配置的 merged_dir 中：{paths['merged_dir']}")
+            if paths and Path(base_model).resolve().is_relative_to(paths["merged_dir"]):
                 confirm_paths(cfg, dataset, paths)
                 result_json_data = str(paths["evaluation_dir"] / Path(result_json_data).name)
     result_prefix, result_ext = os.path.splitext(result_json_data)

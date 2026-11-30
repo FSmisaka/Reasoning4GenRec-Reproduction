@@ -57,14 +57,38 @@ case "${target}" in
         PY=${PY:-.venv/bin/python}
         DATASET=${target%%-*}
         source scripts/sidreasoner/artifacts.sh
+        legacy_input=""
         case "${target}" in
-            *-sidreasoner-rl|*-sidreasoner-rl-*|*-sidreasoner-merge|*-sidreasoner-think-sweep)
-                stage3_confirm --require --session "${session}" ;;
-            *) stage3_confirm --session "${session}" ;;
+            *-sidreasoner-merge)
+                if [[ -n "${CKPT_ROOT:-}${RL_SUFFIX:-}" ]]; then
+                    legacy_input=$(stage3_legacy_checkpoint_root)
+                    CKPT_ROOT=${legacy_input}
+                    echo "合并输出: ${legacy_input}/global_step_N/actor_merged"
+                fi ;;
+            *-sidreasoner-think-sweep) legacy_input=${CKPT_ROOT:-} ;;
+            *-sidreasoner-think) legacy_input=${MODEL:-} ;;
         esac
-        log_dir=$(stage3_path tmux_log_dir)
+        if [[ -n "${legacy_input}" ]]; then
+            echo "输入: ${legacy_input}"
+        fi
+        log_dir=""
+        if [[ -z "${legacy_input}" ]]; then
+            log_dir=$(stage3_path tmux_log_dir)
+        elif [[ "${target}" != *-sidreasoner-merge ]]; then
+            merged_dir=$(stage3_path merged_dir)
+            input_path=$("${PY}" -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "${legacy_input}")
+            if [[ -n "${merged_dir}" && ( "${input_path}" == "${merged_dir}" ||
+                                            "${input_path}" == "${merged_dir}/"* ) ]]; then
+                log_dir=$(stage3_path tmux_log_dir)
+            fi
+        fi
         if [[ -n "${log_dir}" ]]; then
-            log="${log_dir}/${session}.log"
+            stage3_confirm --session "${session}"
+            log="$(stage3_path tmux_log_dir)/${session}.log"
+        else
+            echo "启动 make ${target}，tmux 日志: ${log}"
+            printf '确认启动？输入 y 继续 [y/N] '
+            IFS= read -r answer && [[ "${answer}" == y ]] || { echo "已取消启动。"; exit 1; }
         fi
         ;;
 esac

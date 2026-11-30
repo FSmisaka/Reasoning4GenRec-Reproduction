@@ -111,6 +111,11 @@ make games-sidreasoner-reward-curves   # Stage 3 reward 组成曲线(正确性/�
 make games-sidreasoner-eval MODEL=stage2
 ```
 
+合并旧实验时，显式 `CKPT_ROOT` 优先，其次是 `RL_SUFFIX`。这两种用法都把合并模型写回所选
+checkpoint 的 `global_step_N/actor_merged`。两项均省略时才使用当前实验配置。
+不需要清空当前的 `rl.artifacts.experiment`。单步评测可用 `MODEL` 选择历史模型，批量评测可向 `think_sweep.sh` 传入目录，
+或执行 `make games-sidreasoner-think-sweep CKPT_ROOT=<合并模型根目录>`。
+
 ## SFT 变体: GEM 损失(Stage 1/2, 可选)
 
 Stage 1/2 的 CE 损失换成 [GEM](https://arxiv.org/abs/2408.16673) 熵正则逆 KL

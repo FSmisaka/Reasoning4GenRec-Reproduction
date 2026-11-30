@@ -14,29 +14,13 @@ cd "$(dirname "$0")/../.."
 
 PY=${PY:-.venv/bin/python}
 merged_dir=""
-if [[ -n "${DATASET:-}" ]]; then
-  source scripts/sidreasoner/artifacts.sh
+source scripts/sidreasoner/artifacts.sh
+if [[ -z "${CKPT_ROOT:-}${RL_SUFFIX:-}" && -n "${DATASET:-}" ]]; then
   stage3_confirm
-  managed_paths=$(stage3_path checkpoint_dir merged_dir)
-  if [[ -n "${managed_paths}" ]]; then
-    {
-      IFS= read -r checkpoint_dir
-      IFS= read -r merged_dir
-    } <<< "${managed_paths}"
-    if [[ -n "${RL_SUFFIX:-}" ||
-          ( -n "${CKPT_ROOT:-}" && "$(cd "${CKPT_ROOT}" && pwd -P)" != "${checkpoint_dir}" ) ]]; then
-      echo "已启用 rl.artifacts，请在 config 中设置 checkpoint_dir 和 merged_dir。" >&2
-      exit 1
-    fi
-    CKPT_ROOT=${checkpoint_dir}
-  fi
+  CKPT_ROOT=$(stage3_path checkpoint_dir)
+  merged_dir=$(stage3_path merged_dir)
 fi
-if [[ -z "${CKPT_ROOT:-}" ]]; then
-  : "${DATASET:?需要 DATASET 或 CKPT_ROOT 二者之一}"
-  CATEGORY=$(${PY} -c "from config import load_config; import os; print(load_config('sidreasoner')['data']['categories'][os.environ['DATASET']])")
-  SID_SUFFIX=$(${PY} -c "from config import load_config; from src.data.sid_switch import sid_suffix; print(sid_suffix(load_config('sidreasoner')['data']))")
-  CKPT_ROOT="checkpoints/RecRL_Reasoning/${CATEGORY}_stage3_rl_Qwen3-1.7B${SID_SUFFIX}${RL_SUFFIX:-}"
-fi
+CKPT_ROOT=$(stage3_legacy_checkpoint_root)
 EVAL_INTERVAL=${EVAL_INTERVAL:-100}
 
 if ! [[ "${EVAL_INTERVAL}" =~ ^[0-9]+$ ]] || (( EVAL_INTERVAL <= 0 )); then

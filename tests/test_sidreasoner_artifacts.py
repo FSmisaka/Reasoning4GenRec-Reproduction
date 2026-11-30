@@ -86,3 +86,36 @@ def test_tmux_starts_only_after_y_and_uses_confirmed_snapshot(tmp_path, experime
     assert saved.parent == paths["snapshot_dir"]
     config_file.write_text("CONFIG = {}\n", encoding="utf-8")
     assert runpy.run_path(str(saved))["CONFIG"] == experiment
+
+
+def test_readme_merge_selectors_override_active_experiment(tmp_path, experiment):
+    # 在隔离目录运行真实 Makefile 和路径选择，只替换最终的 FSDP 合并器。
+    for entry in ("Makefile", "scripts", "src", "config"):
+        (tmp_path / entry).symlink_to(REPO / entry)
+    snapshot = tmp_path / "active.py"
+    snapshot.write_text(f"CONFIG = {experiment!r}\n")
+    runner = tmp_path / "python"
+    runner.write_text(
+        '#!/bin/bash\nif [[ "$1" == scripts/sidreasoner/merge_ckpt.py ]]; then\n'
+        '  mkdir -p "$5"\nelse\n  exec "$REAL_PYTHON" "$@"\nfi\n'
+    )
+    runner.chmod(0o755)
+    env = {**os.environ, "REAL_PYTHON": sys.executable, "SID_SET": "official",
+           "CONFIG_SNAPSHOT_SIDREASONER": str(snapshot)}
+    checkpoint_dir = tmp_path / "checkpoints" / "RecRL_Reasoning"
+    suffixes = ("_rolloutbeam", "_rolloutbeam_div", "_steprule_bleu", "_steprule_ngram",
+                "_rolloutbeam_bleu", "_rolloutbeam_ngram", "_rolloutbeam_llmjudge", "_rolloutbeam_niche")
+    cases = [(checkpoint_dir / f"Video_Games_stage3_rl_Qwen3-1.7B{suffix}", [f"RL_SUFFIX={suffix}"])
+             for suffix in suffixes]
+    custom = tmp_path / "custom root"
+    cases.append((custom, [f"CKPT_ROOT={custom}", "RL_SUFFIX=_ignored"]))
+    for root, selectors in cases:
+        step = root / "global_step_100"
+        (step / "actor").mkdir(parents=True)
+        result = subprocess.run(
+            ["make", "games-sidreasoner-merge", "CUDA_VISIBLE_DEVICES=0", f"PY={runner}", *selectors],
+            cwd=tmp_path, env=env, input="", text=True, capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr
+        assert (step / "actor_merged").is_dir()
+    assert not artifact_paths(experiment, "games")["merged_dir"].exists()

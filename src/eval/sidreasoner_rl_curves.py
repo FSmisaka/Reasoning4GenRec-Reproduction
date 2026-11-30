@@ -220,8 +220,11 @@ def plot_rl_metric(
 
     metric_key = normalize_metric(metric)
     if paths and series is None:
-        series = [{"label": cfg["rl"]["artifacts"]["experiment"],
-                   "subdir": paths["evaluation_dir"], "color": C_BLUE}]
+        series = list(DEFAULT_SERIES)
+        sources = {os.path.realpath(os.path.join(root, ds_dir, s["subdir"])) for s in series}
+        if str(paths["evaluation_dir"]) not in sources:
+            series.append({"label": cfg["rl"]["artifacts"]["experiment"],
+                           "subdir": paths["evaluation_dir"], "color": C_GOLD})
     series = [dict(s) for s in (series if series is not None else DEFAULT_SERIES)]
 
     setup_style()
