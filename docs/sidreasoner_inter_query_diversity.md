@@ -395,6 +395,10 @@ JSON 在 `summary.diversity`、`summary.correctness`、`summary.total` 下报告
   多样性比较要求两条 CoT 完整、通过门控、有有效参考，且正确性分数相同。
   正确性比较要求多样性分数相同，总奖励比较使用全部组内对。
   多样性部分额外记录有至少一条合格 rollout 的 query 数和有参考诊断的 query 数。
+- **rollout 参考覆盖率**（`summary.diversity.rollout_reference_coverage`）以 `summary.n_rollouts`
+  为分母，统计 `n_refs >= 1` 的 rollout 占比。只检查参考是否存在，推荐失败或 CoT 不可用的
+  rollout 也参与统计。报告同时给出有参考和有 `n_refs` 诊断的 rollout 数。
+  任一 rollout 的 `n_refs` 缺失时，比例为 `null`。
 - **真实物品排名一致率**沿用相应分数的配对条件。自定义多样性奖励未提供参考诊断时，
   多样性覆盖率为 `null`，排名一致率考虑所有正确性分数相同的组内对。真实 SID 未命中视为
   末尾之后，只取排名不同的对，reward 与排名同向记 1，反向记 0，reward 并列记 0.5。

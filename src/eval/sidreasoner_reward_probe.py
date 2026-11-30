@@ -204,7 +204,7 @@ def target_rank(row, sid_length):
 
 
 def eligible(result):
-    return result.get("cot_ok") and result.get("success") and result.get("n_refs", 0) >= 1
+    return result.get("cot_ok") and result.get("success") and (result.get("n_refs") or 0) >= 1
 
 
 def describe_rollout(row, result, rank):
@@ -365,6 +365,11 @@ def analyze(batches, meta, score, reward, case_seed):
         results = score(rows)
         if len(results) != len(rows):
             raise ValueError("reward 返回的分数数量与 rollout 数量不一致。")
+        for result in results:
+            n_refs = result.get("n_refs")
+            if n_refs is not None:
+                counts["rollouts_with_reference_diagnostics"] += 1
+                counts["rollouts_with_reference"] += n_refs >= 1
         # The training reward manager stores scores as float32 before GRPO.
         reward_values = {}
         for component, key in fields.items():
@@ -378,7 +383,7 @@ def analyze(batches, meta, score, reward, case_seed):
             counts["queries"] += 1
             if niche_stats is not None:
                 niche_stats.add_group([results[i]["niche_probe"] for i in group])
-            has_reference_diagnostics = any("n_refs" in results[i] for i in group)
+            has_reference_diagnostics = any(results[i].get("n_refs") is not None for i in group)
             counts["queries_with_diagnostics"] += has_reference_diagnostics
             valid = [i for i in group if eligible(results[i])]
             counts["queries_with_eligible_reference"] += bool(valid)
@@ -415,9 +420,10 @@ def analyze(batches, meta, score, reward, case_seed):
     if counts["queries"] != meta["n_queries"] or not counts["queries"]:
         raise ValueError("缓存里的 query 数与元数据不符，或缓存为空。")
 
+    n_rollouts = counts["queries"] * meta["rollout_n"]
     summary = {
         "n_queries": counts["queries"],
-        "n_rollouts": counts["queries"] * meta["rollout_n"],
+        "n_rollouts": n_rollouts,
         "diversity": stats["diversity"].summary(bool(counts["queries_with_diagnostics"])),
         "correctness": stats["correctness"].summary(),
         "total": stats["total"].summary(),
@@ -426,6 +432,13 @@ def analyze(batches, meta, score, reward, case_seed):
         "queries_with_eligible_reference": counts["queries_with_eligible_reference"],
         "queries_with_diagnostics": counts["queries_with_diagnostics"],
     })
+    with_reference = counts["rollouts_with_reference"]
+    with_diagnostics = counts["rollouts_with_reference_diagnostics"]
+    summary["diversity"]["rollout_reference_coverage"] = {
+        "rate": with_reference / n_rollouts if with_diagnostics == n_rollouts else None,
+        "rollouts_with_reference": with_reference,
+        "rollouts_with_diagnostics": with_diagnostics,
+    }
     specific = {}
     if niche_stats is not None:
         specific = niche_stats.summary()

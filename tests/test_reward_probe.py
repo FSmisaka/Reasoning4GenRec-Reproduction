@@ -76,6 +76,9 @@ def test_probe_replays_test_split_with_rollout_beam(tmp_path, monkeypatch):
     assert report["meta"]["diversity"] == "ngram"
     assert report["meta"]["correctness"] == "rollout-beam"
     summary = report["summary"]
+    assert summary["diversity"]["rollout_reference_coverage"] == {
+        "rate": 1.0, "rollouts_with_reference": 4, "rollouts_with_diagnostics": 4,
+    }
     for component, (mean, std, zero_rate, coverage) in {
         "diversity": (0.125, 0.125, 0.5, 1.0),
         "correctness": (3.0, 0.0, 1.0, 0.5),
@@ -324,6 +327,31 @@ def test_ngram_eligible_stats_exclude_invalid_cots_and_empty_groups():
     assert report["reward_specific"]["eligible_within_group_mean"] == 0.5
     assert report["reward_specific"]["eligible_within_group_std"] == 0.25
     assert report["reward_specific"]["eligible_queries"] == 2
+    assert report["summary"]["diversity"]["rollout_reference_coverage"] == {
+        "rate": 7 / 9, "rollouts_with_reference": 7, "rollouts_with_diagnostics": 9,
+    }
+
+
+@pytest.mark.parametrize(("reference_diagnostics", "rate", "with_references", "with_diagnostics"), [
+    ([{}, {}], None, 0, 0),
+    ([{"n_refs": 1}, {"n_refs": None}], None, 1, 1),
+    ([{"n_refs": 0}, {"n_refs": 0}], 0.0, 0, 2),
+])
+def test_custom_reference_coverage_requires_complete_diagnostics(
+    reference_diagnostics, rate, with_references, with_diagnostics,
+):
+    batch = {"queries": [query(0, [(SHARED, GT, [GT])] * 2)]}
+    meta = {"rollout_n": 2, "n_queries": 1, "sid_length": 3}
+    results = [
+        {"score": 3, "base_reward": 3, "intrinsic": 0, "cot_ok": True, "success": True, **diag}
+        for diag in reference_diagnostics
+    ]
+    report = analyze([batch], meta, lambda rows: results, "custom", case_seed=0)
+    assert report["summary"]["diversity"]["rollout_reference_coverage"] == {
+        "rate": rate,
+        "rollouts_with_reference": with_references,
+        "rollouts_with_diagnostics": with_diagnostics,
+    }
 
 
 def test_rollout_generation_keeps_query_order_and_beam_positions():
