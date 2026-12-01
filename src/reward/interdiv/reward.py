@@ -501,11 +501,13 @@ class InterQueryDiversityAddon:
                 td_values[r] = float(np.mean(distances))
                 if probe:
                     parsed = self.scorer.last_parsed[start : start + k]
-                    for detail, distance, sim, ok in zip(
-                        results[r]["references"], distances, similarities, parsed, strict=True
+                    scores = self.scorer.last_scores[start : start + k]
+                    for detail, distance, sim, ok, dims in zip(
+                        results[r]["references"], distances, similarities, parsed, scores, strict=True
                     ):
                         detail["td"] = float(distance)
                         detail["judge_similarity"] = float(sim) if ok else None
+                        detail["judge_scores"] = dims if ok else None
         else:
             for q_i in range(len(keys)):
                 if not refs_by_query[q_i]:

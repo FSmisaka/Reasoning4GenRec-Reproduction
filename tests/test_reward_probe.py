@@ -37,12 +37,20 @@ def query(index, cot_beams):
 def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path, monkeypatch):
     from src.reward.interdiv.llmjudge import LLMJudge, split_block
 
+    dimensions = ("position", "coverage", "relation", "profile")
+    scores_by_mean = {
+        0: (0, 0, 0, 0),
+        1: (0, 1, 1, 2),
+        2: (4, 0, 1, 3),
+        3: (4, 3, 3, 2),
+        4: (4, 4, 4, 4),
+    }
     monkeypatch.setenv("DATASET", "games")
     monkeypatch.setenv("SID_SET", "official")
     embeddings = tmp_path / "users.npz"
     np.savez(
-        embeddings, split=["test"] * 4, index=np.arange(4), embeddings=np.eye(4),
-        history_items=[[0], [1], [2], [3]],
+        embeddings, split=["test"] * 7, index=np.arange(7), embeddings=np.eye(7),
+        history_items=np.arange(7).reshape(-1, 1),
         meta=json.dumps({"category": "Video_Games"}),
     )
     wrong = "<a_9><b_9><c_9>"
@@ -53,12 +61,19 @@ def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path
         query(3, [("Rollout three prefers racing accessories", wrong, [GT]), (RARE, wrong, [GT])]),
     ]}
     batch["queries"][3]["rollouts"][1]["solution_str"] = "<think> reasoning without closing tag"
+    one_neighbor_batch = {"queries": [
+        query(i, [(SHARED, GT, [GT]), (RARE, GT, [GT])]) for i in (4, 5)
+    ]}
+    no_neighbor_batch = {"queries": [query(6, [(SHARED, GT, [GT]), (RARE, GT, [GT])])]}
     meta = {
         "cache_version": CACHE_VERSION, "category": "Video_Games", "sid_suffix": "",
-        "model": "unused", "rollout_n": 2, "sid_length": 3, "n_queries": 4,
+        "model": "unused", "rollout_n": 2, "sid_length": 3, "n_queries": 7,
     }
     cache = tmp_path / "cache.jsonl"
-    cache.write_text(json.dumps({"meta": meta}) + "\n" + json.dumps(batch) + "\n")
+    cache.write_text("".join(
+        json.dumps(entry) + "\n"
+        for entry in ({"meta": meta}, batch, one_neighbor_batch, no_neighbor_batch)
+    ))
     cfg = {
         "data": {"categories": {"games": "Video_Games"}},
         "rl": {"inter_query_diversity": {
@@ -83,13 +98,26 @@ def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path
             elif history.endswith("Game 3"):
                 score = {0: 0, 1: 2, 2: 4}[neighbor]
             self.last_parsed.append(ok)
-            results.append(dict.fromkeys(("position", "coverage", "relation", "profile"), score))
+            results.append(dict(zip(dimensions, scores_by_mean[score] if ok else (2,) * 4)))
         return results
 
     monkeypatch.setattr(LLMJudge, "judge_pairs", judge_pairs)
     args = ["--cache", str(cache), "--diversity", "llmjudge", "--correctness", "rollout-beam"]
     out = main(args + ["--out", str(tmp_path / "judge.json")], cfg)
     report = json.loads(out.read_text())
+    # Count all submitted pairs across batches, even when the source rollout
+    # misses the target or has too few valid neighbors for the existing summary.
+    assert report["reward_specific"]["score_distribution"] == {
+        "submitted_pair_count": 17,
+        "parsed_pair_count": 16,
+        "fallback_pair_count": 1,
+        "counts": {
+            "position": {"4": 14, "3": 0, "2": 0, "1": 0, "0": 2},
+            "coverage": {"4": 1, "3": 1, "2": 0, "1": 1, "0": 13},
+            "relation": {"4": 1, "3": 1, "2": 0, "1": 13, "0": 1},
+            "profile": {"4": 1, "3": 12, "2": 2, "1": 0, "0": 1},
+        },
+    }
     summary = report["reward_specific"]["neighbor_similarity"]
     rollouts = {(row["query"]["index"], row["rollout_index"]): row for row in summary["rollouts"]}
     assert set(rollouts) == {(0, 0), (1, 0), (1, 1), (2, 0), (3, 0)}

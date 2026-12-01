@@ -419,6 +419,11 @@ JSON 在 `summary.diversity`、`summary.correctness`、`summary.total` 下报告
   `[0, 1]` 相似度均值 `mean` 和总体标准差 `std`。解析失败时填入的训练回退分排除在外。
   `mean_of_rollout_means` 和 `mean_of_rollout_stds` 对合格 rollout 等权平均。无合格样本时，
   `rollouts` 为 `[]`，两个汇总均值为 `null`。
+- **LLM Judge 逐维分数分布**写入 `reward_specific.score_distribution`。`counts` 给出
+  `position`、`coverage`、`relation`、`profile` 各维从 4 分到 0 分的逐对计数。
+  所有实际提交的对都计入 `submitted_pair_count`，包括只有一个有效邻居的 rollout 和
+  推荐未命中的候选。分数分布使用成功解析的 `parsed_pair_count` 个对。回退分单列在
+  `fallback_pair_count`，每维五个分档均保留。
 - **案例**以一条符合条件的候选 CoT 及其全部实际参考 CoT 为一组。若超过 100 组，
   按 `--case-seed` 等概率抽样 100 组。JSON 保留双方各自的 TD 和最终 reward、
   双方历史、参考的用户相似度与逐对 TD（该 reward 支持时）。LLM Judge 案例使用上述

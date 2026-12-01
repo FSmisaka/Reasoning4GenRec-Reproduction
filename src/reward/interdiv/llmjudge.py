@@ -19,15 +19,15 @@ import re
 
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_prompt.txt")
 BLOCK_SEP = "\n<<COT>>\n"
-_KEYS = ("position", "coverage", "relation", "profile")
+SCORE_KEYS = ("position", "coverage", "relation", "profile")
 _SCORES_HEADING = re.compile(r"^[ \t]*(?:\*\*)?Scores(?:\*\*)?(?:[ \t]*:|[ \t]*$)", re.I | re.M)
-_SCORE_OBJECT = re.compile(rf'\{{\s*["\']?(?:{"|".join(_KEYS)})["\']?\s*:')
+_SCORE_OBJECT = re.compile(rf'\{{\s*["\']?(?:{"|".join(SCORE_KEYS)})["\']?\s*:')
 # 容忍缺引号、多余冒号或尾部截断。分数必须是完整的 0–4 数字。
 _KEY_RE = {
     k: re.compile(
         rf'(?:\{{|,)\s*["\']?{k}["\']?\s*:\s*["\']?:?\s*([0-4])(?=\s*["\']?\s*(?:[,}}]|$))'
     )
-    for k in _KEYS
+    for k in SCORE_KEYS
 }
 
 
@@ -51,7 +51,7 @@ def parse_scores(text: str):
         obj, _ = json.JSONDecoder().raw_decode(scores_text)
     except json.JSONDecodeError:
         out = {}
-        for k in _KEYS:
+        for k in SCORE_KEYS:
             m = _KEY_RE[k].search(scores_text)
             if not m:
                 return None
@@ -60,7 +60,7 @@ def parse_scores(text: str):
 
     try:
         out = {}
-        for k in _KEYS:
+        for k in SCORE_KEYS:
             v = obj[k]
             v = v["score"] if isinstance(v, dict) else v
             if isinstance(v, bool) or (isinstance(v, float) and not v.is_integer()):
@@ -136,6 +136,8 @@ class LLMJudge:
         # 最近一次 judge_pairs 的逐对原始输出/是否解析成功(与输入对一一对应)
         self.last_raw = []
         self.last_parsed = []
+        # 最近一次 similarities 使用的逐维分数，含训练回退分。
+        self.last_scores = []
 
     async def _judge_async(self, pairs: list) -> list:
         from openai import AsyncOpenAI
@@ -165,7 +167,7 @@ class LLMJudge:
             scores = parse_scores(content)
             if scores is None:
                 self.n_fallback += 1
-                return {k: 2 for k in _KEYS}, False, content
+                return {k: 2 for k in SCORE_KEYS}, False, content
             return scores, True, content
 
         results = await asyncio.gather(*(one(a, b) for a, b in pairs))
@@ -179,8 +181,8 @@ class LLMJudge:
         return asyncio.run(self._judge_async(list(pairs)))
 
     def similarities(self, pairs: list) -> list:
-        scores = self.judge_pairs(pairs)
-        return [sum(s.values()) / (4.0 * len(_KEYS)) for s in scores]
+        self.last_scores = self.judge_pairs(pairs)
+        return [sum(s.values()) / (4.0 * len(SCORE_KEYS)) for s in self.last_scores]
 
     def similarity(self, a: str, b: str) -> float:
         return self.similarities([(a, b)])[0]

@@ -19,6 +19,7 @@ from src.data.sidreasoner_user_embed import default_embedding_path
 from src.eval.sidreasoner_rollout_cache import CACHE_VERSION, atomic_output, default_cache_path
 from src.reward.direct_recommendation_interdiv import _build_base_computer, build_diversity_addon
 from src.reward.interdiv.cot_utils import extract_cot, is_recommendation_success, is_usable_cot
+from src.reward.interdiv.llmjudge import SCORE_KEYS
 from src.reward.interdiv.shaping import normalize_td, resolve_td_norm
 from src.reward.sid_rewards.base import extract_sid_tokens
 from src.train.common import resolve_category
@@ -361,6 +362,7 @@ def analyze(batches, meta, score, reward, case_seed):
     niche_stats = NicheProbeStats() if reward == "niche" else None
     eligible_means, eligible_stds, cases = [], [], []
     judge_rollouts = []
+    judge_score_counts = {key: dict.fromkeys(range(4, -1, -1), 0) for key in SCORE_KEYS}
     rng = random.Random(case_seed)
 
     for batch in batches:
@@ -408,10 +410,18 @@ def analyze(batches, meta, score, reward, case_seed):
             if reward == "llmjudge":
                 case_candidates = []
                 for i in group:
-                    similarities = [
-                        detail["judge_similarity"] for detail in results[i]["references"]
-                        if detail.get("judge_similarity") is not None
-                    ]
+                    similarities = []
+                    for detail in results[i]["references"]:
+                        if "judge_scores" not in detail:
+                            continue
+                        counts["judge_submitted_pairs"] += 1
+                        scores = detail["judge_scores"]
+                        if scores is None:
+                            continue
+                        counts["judge_parsed_pairs"] += 1
+                        for dimension, value in scores.items():
+                            judge_score_counts[dimension][value] += 1
+                        similarities.append(detail["judge_similarity"])
                     if len(similarities) < 2:
                         continue
                     extra = rows[i]["extra_info"]
@@ -478,6 +488,14 @@ def analyze(batches, meta, score, reward, case_seed):
             "eligible_queries": len(eligible_means),
         })
     if reward == "llmjudge":
+        submitted = counts["judge_submitted_pairs"]
+        parsed = counts["judge_parsed_pairs"]
+        specific["score_distribution"] = {
+            "submitted_pair_count": submitted,
+            "parsed_pair_count": parsed,
+            "fallback_pair_count": submitted - parsed,
+            "counts": judge_score_counts,
+        }
         specific["neighbor_similarity"] = {
             "eligible_rollout_count": len(judge_rollouts),
             "compared_pair_count": sum(row["n_valid_neighbors"] for row in judge_rollouts),
