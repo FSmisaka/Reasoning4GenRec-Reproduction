@@ -34,6 +34,88 @@ def query(index, cot_beams):
     }
 
 
+def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path, monkeypatch):
+    from src.reward.interdiv.llmjudge import LLMJudge, split_block
+
+    monkeypatch.setenv("DATASET", "games")
+    monkeypatch.setenv("SID_SET", "official")
+    embeddings = tmp_path / "users.npz"
+    np.savez(
+        embeddings, split=["test"] * 4, index=np.arange(4), embeddings=np.eye(4),
+        history_items=[[0], [1], [2], [3]],
+        meta=json.dumps({"category": "Video_Games"}),
+    )
+    wrong = "<a_9><b_9><c_9>"
+    batch = {"queries": [
+        query(0, [("Rollout zero prefers arcade racing", GT, [GT]), (SHARED, wrong, [GT])]),
+        query(1, [(SHARED, GT, [GT]), (RARE, GT, [GT])]),
+        query(2, [(SHARED, GT, [GT]), ("short", GT, [GT])]),
+        query(3, [("Rollout three prefers racing accessories", wrong, [GT]), (RARE, wrong, [GT])]),
+    ]}
+    batch["queries"][3]["rollouts"][1]["solution_str"] = "<think> reasoning without closing tag"
+    meta = {
+        "cache_version": CACHE_VERSION, "category": "Video_Games", "sid_suffix": "",
+        "model": "unused", "rollout_n": 2, "sid_length": 3, "n_queries": 4,
+    }
+    cache = tmp_path / "cache.jsonl"
+    cache.write_text(json.dumps({"meta": meta}) + "\n" + json.dumps(batch) + "\n")
+    cfg = {
+        "data": {"categories": {"games": "Video_Games"}},
+        "rl": {"inter_query_diversity": {
+            "user_embedding_path": str(embeddings), "reference_mode": "prefix",
+            "td_norm": "group_rank",
+        }},
+    }
+
+    def judge_pairs(self, pairs):
+        self.last_parsed = []
+        results = []
+        for target, reference in pairs:
+            history, cot = split_block(target)
+            neighbor = int(split_block(reference)[0].rsplit(" ", 1)[1])
+            assert neighbor != 3  # Neither rollout for this neighbor passes reference_mode.
+            ok, score = True, 2
+            if history.endswith("Game 0"):
+                if cot == SHARED:
+                    ok = neighbor != 2  # One real 0.5 and one fallback 0.5.
+                else:
+                    score = {1: 1, 2: 3}[neighbor]
+            elif history.endswith("Game 3"):
+                score = {0: 0, 1: 2, 2: 4}[neighbor]
+            self.last_parsed.append(ok)
+            results.append(dict.fromkeys(("position", "coverage", "relation", "profile"), score))
+        return results
+
+    monkeypatch.setattr(LLMJudge, "judge_pairs", judge_pairs)
+    args = ["--cache", str(cache), "--diversity", "llmjudge", "--correctness", "rollout-beam"]
+    out = main(args + ["--out", str(tmp_path / "judge.json")], cfg)
+    report = json.loads(out.read_text())
+    summary = report["reward_specific"]["neighbor_similarity"]
+    rollouts = {(row["query"]["index"], row["rollout_index"]): row for row in summary["rollouts"]}
+    assert set(rollouts) == {(0, 0), (1, 0), (1, 1), (2, 0), (3, 0)}
+    assert rollouts[0, 0] == {
+        "query": {"split": "test", "index": 0}, "rollout_index": 0,
+        "n_valid_neighbors": 2, "mean": 0.5, "std": 0.25,
+    }
+    assert rollouts[3, 0]["n_valid_neighbors"] == 3
+    assert rollouts[3, 0]["std"] == pytest.approx((1 / 6) ** 0.5)
+    assert summary["eligible_rollout_count"] == report["eligible_case_count"] == 5
+    assert summary["compared_pair_count"] == 11
+    assert summary["mean_of_rollout_means"] == 0.5
+    assert summary["mean_of_rollout_stds"] == pytest.approx((0.25 + (1 / 6) ** 0.5) / 5)
+    failed_case = next(case for case in report["cases"] if case["query"]["index"] == 3)
+    assert not failed_case["success"]
+    assert sorted(ref["pair_judge_similarity"] for ref in failed_case["references"]) == [0, 0.5, 1]
+
+    out = main(args + [
+        "--reward-kwargs", "top_k_neighbors=1", "--out", str(tmp_path / "one_neighbor.json"),
+    ], cfg)
+    assert json.loads(out.read_text())["reward_specific"]["neighbor_similarity"] == {
+        "eligible_rollout_count": 0, "compared_pair_count": 0,
+        "mean_of_rollout_means": None, "mean_of_rollout_stds": None, "rollouts": [],
+    }
+
+
 def test_probe_replays_test_split_with_rollout_beam(tmp_path, monkeypatch):
     monkeypatch.setenv("DATASET", "games")
     monkeypatch.setenv("SID_SET", "official")

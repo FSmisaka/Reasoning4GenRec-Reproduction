@@ -233,6 +233,8 @@ def describe_case(i, rows, results, ranks):
         reference = describe_rollout(rows[j], results[j], ranks[j])
         reference["user_similarity"] = detail.get("user_similarity")
         reference["pair_td"] = detail.get("td")
+        if "judge_similarity" in detail:
+            reference["pair_judge_similarity"] = detail["judge_similarity"]
         case["references"].append(reference)
     return case
 
@@ -358,6 +360,7 @@ def analyze(batches, meta, score, reward, case_seed):
     stats = {component: RewardStats() for component in fields}
     niche_stats = NicheProbeStats() if reward == "niche" else None
     eligible_means, eligible_stds, cases = [], [], []
+    judge_rollouts = []
     rng = random.Random(case_seed)
 
     for batch in batches:
@@ -401,7 +404,27 @@ def analyze(batches, meta, score, reward, case_seed):
                 eligible_means.append(fmean(eligible_scores))
                 eligible_stds.append(pstdev(eligible_scores))
 
-            for i in valid:
+            case_candidates = valid
+            if reward == "llmjudge":
+                case_candidates = []
+                for i in group:
+                    similarities = [
+                        detail["judge_similarity"] for detail in results[i]["references"]
+                        if detail.get("judge_similarity") is not None
+                    ]
+                    if len(similarities) < 2:
+                        continue
+                    extra = rows[i]["extra_info"]
+                    judge_rollouts.append({
+                        "query": {"split": extra["split"], "index": extra["index"]},
+                        "rollout_index": rows[i]["rollout_index"],
+                        "n_valid_neighbors": len(similarities),
+                        "mean": fmean(similarities),
+                        "std": pstdev(similarities),
+                    })
+                    case_candidates.append(i)
+
+            for i in case_candidates:
                 details = results[i].get("references", [])
                 if reward == "ngram":
                     counts["ngram_pairs"] += len(details)
@@ -454,6 +477,16 @@ def analyze(batches, meta, score, reward, case_seed):
             "eligible_within_group_std": fmean(eligible_stds) if eligible_stds else None,
             "eligible_queries": len(eligible_means),
         })
+    if reward == "llmjudge":
+        specific["neighbor_similarity"] = {
+            "eligible_rollout_count": len(judge_rollouts),
+            "compared_pair_count": sum(row["n_valid_neighbors"] for row in judge_rollouts),
+            "mean_of_rollout_means": fmean(row["mean"] for row in judge_rollouts)
+            if judge_rollouts else None,
+            "mean_of_rollout_stds": fmean(row["std"] for row in judge_rollouts)
+            if judge_rollouts else None,
+            "rollouts": judge_rollouts,
+        }
     return {
         "summary": summary, "reward_specific": specific,
         "eligible_case_count": counts["eligible_cases"], "cases": cases,

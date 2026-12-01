@@ -191,7 +191,7 @@ CONFIG: Dict[str, Any] = {
         #   K 个候选第 1 层 code 去重个数; 实验名自动加 _rolloutbeam_div。
         #   steprule/rollout_beam/rollout_beam_div 均需修改过的 SIDReasoner
         #   verl fork(rollout 侧 beam search 基建; steprule 不需要)。
-        "reward": "steprule",
+        "reward": "rollout_beam",
         "sid_beam_size": 4,  # rollout_beam*: beam 宽度 K, 必须 >1 才会在 rollout 后做 beam search
         "sid_length": 3,     # rollout_beam*: SID 层数 L(<a_*><b_*><c_*> 为 3)
         # rollout_beam*: 转发给 src/reward/sid_rewards/ 的构造参数。
@@ -249,7 +249,7 @@ CONFIG: Dict[str, Any] = {
             #   语义相似度(逐维 0-4, judge 可见双方用户历史)。rl_ngram.sh /
             #   INTER_DIV_METRIC=ngram|llmjudge 会强制覆盖。
             "similarity": "bleu",
-            "ngram_n": 2,                   # ngram_jaccard 的 n 阶数
+            "ngram_n": 1,                   # ngram_jaccard 的 n 阶数
             # ---- 以下仅 llmjudge 使用(需先起 vLLM 服务, 见 README) ----
             "judge_base_url": "http://localhost:8000/v1",
             "judge_model": "Qwen3-1.7B",   # vllm serve ../Qwen3-1.7B --served-model-name Qwen3-1.7B

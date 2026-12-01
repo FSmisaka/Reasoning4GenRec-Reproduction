@@ -36,9 +36,11 @@ R'_{q,i} = R_{q,i} + λ(t) * I_{q,i} * clip( γ^{T_{q,i}} * d(o_{q,i}), 0, σ )
   或 `niche`(小众物品多样性, 三个分量的设计见第 8 节):
   `sim(a,b) = |G_n(a)∩G_n(b)| / |G_n(a)∪G_n(b)|`(n-gram 集合 Jaccard,
   `ngram_n` 控阶数), `TD = 1 - sim`。`make <ds>-sidreasoner-rl-ngram`
-  即 Jaccard 版。`llmjudge` 由 Qwen3 judge 看双方历史, 对 evidence /
-  strategy / profile 三维各评 0-4 相似度(`sim = mean/4`, 提示词见
-  `src/reward/interdiv/judge_prompt.txt`), `make <ds>-sidreasoner-rl-beam-llmjudge`。
+  即 Jaccard 版。`llmjudge` 由 Qwen3 比较双方 CoT 的引用位置（`position`）、
+  覆盖比例（`coverage`）、物品关系（`relation`）和偏好推断结构（`profile`）。
+  Judge 先写分类依据，再输出各维 0–4 相似度分，`sim = mean/4`。
+  提示词见 `src/reward/interdiv/judge_prompt.txt`，训练入口为
+  `make <ds>-sidreasoner-rl-beam-llmjudge`。
 - `BLEU_sym(a,b) = (BLEU(ref=a,cand=b) + BLEU(ref=b,cand=a)) / 2`,
   口径与 DIVER 官方 `calculate_belu_matrix` 一致:
   whitespace 分词、截断前 1000 字符、5-gram 权重
@@ -410,9 +412,17 @@ JSON 在 `summary.diversity`、`summary.correctness`、`summary.total` 下报告
   先逐组计算均值和总体标准差，再对有合格 rollout 的组取平均。
   只有一条合格 rollout 的组的标准差为零。
   `eligible_queries` 是参与聚合的组数。没有合格组时两个指标均为 `null`。
+- **LLM Judge 邻居相似度**写入 `reward_specific.neighbor_similarity`。探针按缓存 batch
+  复用训练的用户向量检索（默认 SASRec、最多 8 个邻居），从每个通过 `reference_mode`
+  筛选的邻居抽一条可用 CoT。对每条可用候选 CoT 比较这些参考，候选的推荐是否命中不影响
+  这项统计。出现至少两个成功解析的逐对分数时，`rollouts` 记录该候选的有效邻居数、原始
+  `[0, 1]` 相似度均值 `mean` 和总体标准差 `std`。解析失败时填入的训练回退分排除在外。
+  `mean_of_rollout_means` 和 `mean_of_rollout_stds` 对合格 rollout 等权平均。无合格样本时，
+  `rollouts` 为 `[]`，两个汇总均值为 `null`。
 - **案例**以一条符合条件的候选 CoT 及其全部实际参考 CoT 为一组。若超过 100 组，
   按 `--case-seed` 等概率抽样 100 组。JSON 保留双方各自的 TD 和最终 reward、
-  双方历史、参考的用户相似度与逐对 TD（该 reward 支持时）。
+  双方历史、参考的用户相似度与逐对 TD（该 reward 支持时）。LLM Judge 案例使用上述
+  相似度统计的筛选条件，同时提供逐对 `pair_judge_similarity`，解析失败的对记为 `null`。
 
 `--diversity custom --reward-entry <入口.py>` 支持原 verl 逐 batch API，
 逐条 API 使用 `--per-row`。返回浮点数或含 `score` 的字典，分数为已加权的

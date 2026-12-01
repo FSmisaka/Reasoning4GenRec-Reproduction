@@ -1,7 +1,7 @@
 """LLM-as-a-Judge CoT 相似度 scorer(vLLM OpenAI 兼容接口, 异步批量)。
 
-judge_prompt.txt 让 judge 对两条 CoT 按 evidence / strategy / profile 三个
-维度评 0-4 相似度, sim = mean(score) / 4, diversity = 1 - sim。
+judge_prompt.txt 让 judge 按 position / coverage / relation / profile 比较两条
+CoT，先写分类依据，再输出各维 0–4 相似度。sim = mean(score) / 4，diversity = 1 - sim。
 
 块(block)协议: judge 需要用户历史, 而 DiverBleu/NgramJaccard 的
 ``similarity(a, b)`` 只收文本。约定 a/b 为
@@ -19,9 +19,16 @@ import re
 
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_prompt.txt")
 BLOCK_SEP = "\n<<COT>>\n"
-_KEYS = ("evidence", "strategy", "profile")
-# 兜底正则: 容忍无引号键 / 多余引号冒号, 如 `{ evidence: 4` / `": 4`
-_KEY_RE = {k: re.compile(rf'["\']?{k}["\']?\s*:\s*["\']?:?\s*([0-4])') for k in _KEYS}
+_KEYS = ("position", "coverage", "relation", "profile")
+_SCORES_HEADING = re.compile(r"^[ \t]*(?:\*\*)?Scores(?:\*\*)?(?:[ \t]*:|[ \t]*$)", re.I | re.M)
+_SCORE_OBJECT = re.compile(rf'\{{\s*["\']?(?:{"|".join(_KEYS)})["\']?\s*:')
+# 容忍缺引号、多余冒号或尾部截断。分数必须是完整的 0–4 数字。
+_KEY_RE = {
+    k: re.compile(
+        rf'(?:\{{|,)\s*["\']?{k}["\']?\s*:\s*["\']?:?\s*([0-4])(?=\s*["\']?\s*(?:[,}}]|$))'
+    )
+    for k in _KEYS
+}
 
 
 def render_block(history_lines: list, cot: str) -> str:
@@ -34,31 +41,34 @@ def split_block(block: str) -> tuple:
 
 
 def parse_scores(text: str):
-    """从 judge 输出解析三个维度分。
+    """从最后的评分对象提取四维分。正则兜底也只读取该对象。"""
+    section = _SCORES_HEADING.split(text or "")[-1]
+    objects = list(_SCORE_OBJECT.finditer(section))
+    if not objects:
+        return None
+    scores_text = section[objects[-1].start():]
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(scores_text)
+    except json.JSONDecodeError:
+        out = {}
+        for k in _KEYS:
+            m = _KEY_RE[k].search(scores_text)
+            if not m:
+                return None
+            out[k] = int(m.group(1))
+        return out
 
-    优先 JSON(raw_decode); 失败时用正则逐键兜底 —— 小模型常在 note/复读处
-    撑爆 JSON, 但三个分数几乎总在坏掉之前就已写出。任一键缺失返回 None。
-    """
-    text = text or ""
-    start = text.find("{")
-    if start >= 0:
-        try:
-            obj, _ = json.JSONDecoder().raw_decode(text[start:])
-            out = {}
-            for k in _KEYS:
-                v = obj[k]
-                v = v["score"] if isinstance(v, dict) else v
-                out[k] = min(4, max(0, int(v)))
-            return out
-        except (KeyError, TypeError, ValueError):
-            pass
-    out = {}
-    for k in _KEYS:
-        m = _KEY_RE[k].search(text)
-        if not m:
-            return None
-        out[k] = int(m.group(1))
-    return out
+    try:
+        out = {}
+        for k in _KEYS:
+            v = obj[k]
+            v = v["score"] if isinstance(v, dict) else v
+            if isinstance(v, bool) or (isinstance(v, float) and not v.is_integer()):
+                return None
+            out[k] = min(4, max(0, int(v)))
+        return out
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 class HistoryLookup:
@@ -102,7 +112,7 @@ class LLMJudge:
         base_url: OpenAI 兼容服务地址(vLLM serve)。
         model: served model 名。
         concurrency: 并发请求数上限。
-        temperature / max_tokens: judge 解码参数(输出是一小段 JSON)。
+        temperature / max_tokens: judge 解码参数（输出分类依据和分数 JSON）。
     """
 
     def __init__(
@@ -112,7 +122,7 @@ class LLMJudge:
         prompt_path: str = _PROMPT_PATH,
         concurrency: int = 32,
         temperature: float = 0.0,
-        max_tokens: int = 64,
+        max_tokens: int = 320,
     ):
         self.base_url = base_url
         self.model = model

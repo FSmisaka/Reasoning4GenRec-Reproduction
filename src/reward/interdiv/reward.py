@@ -496,11 +496,16 @@ class InterQueryDiversityAddon:
                     jobs.append((r, len(refs_by_query[q_i]), start))
             sims = self.scorer.similarities(pairs) if pairs else []
             for r, k, start in jobs:
-                distances = [1.0 - s for s in sims[start : start + k]]
+                similarities = sims[start : start + k]
+                distances = [1.0 - s for s in similarities]
                 td_values[r] = float(np.mean(distances))
                 if probe:
-                    for detail, distance in zip(results[r]["references"], distances):
+                    parsed = self.scorer.last_parsed[start : start + k]
+                    for detail, distance, sim, ok in zip(
+                        results[r]["references"], distances, similarities, parsed, strict=True
+                    ):
                         detail["td"] = float(distance)
+                        detail["judge_similarity"] = float(sim) if ok else None
         else:
             for q_i in range(len(keys)):
                 if not refs_by_query[q_i]:

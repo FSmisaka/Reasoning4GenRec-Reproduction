@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -21,43 +22,57 @@ from src.reward.interdiv.llmjudge import (  # noqa: E402
 )
 from src.reward.interdiv.reward import InterQueryDiversityAddon  # noqa: E402
 
-K3 = ("evidence", "strategy", "profile")
+SCORE_KEYS = ("position", "coverage", "relation", "profile")
 GT = "<a_1><b_2><c_3>"
 
 
 def _nested(scores):
     return json.dumps(
-        {k: {"score": v, "quote_a": "qa", "quote_b": "qb"} for k, v in zip(K3, scores)}
+        {k: {"score": v, "quote_a": "qa", "quote_b": "qb"} for k, v in zip(SCORE_KEYS, scores)}
     )
 
 
 def test_parse_scores_nested_fenced_flat_clamped():
-    assert parse_scores(_nested((3, 2, 4))) == dict(zip(K3, (3, 2, 4)))
-    assert parse_scores(f"Scores:\n```json\n{_nested((1, 2, 3))}\n```")["profile"] == 3
-    # 扁平整数写法也接受
-    assert parse_scores(json.dumps(dict(zip(K3, (2, 3, 4))))) == dict(zip(K3, (2, 3, 4)))
-    # 越界裁剪; 缺键 / 非 JSON -> None
-    out = parse_scores(_nested((9, -1, 2)))
-    assert out == dict(zip(K3, (4, 0, 2)))
-    assert parse_scores('{"evidence": 2}') is None
+    expected = dict(zip(SCORE_KEYS, (3, 2, 4, 1)))
+    assert parse_scores(_nested(expected.values())) == expected
+    assert parse_scores(f"Scores:\n```json\n{_nested(expected.values())}\n```") == expected
+    assert parse_scores(json.dumps(expected)) == expected
+    assert parse_scores(_nested((9, -1, 2, 1))) == dict(zip(SCORE_KEYS, (4, 0, 2, 1)))
+    assert parse_scores('{"position": 2}') is None
+    assert parse_scores('{"evidence": 4, "profile": 3, "decision": 3}') is None
     assert parse_scores('{"valid": false}') is None
+    assert parse_scores('{"position": 4, "coverage": 0.75, "relation": 1, "profile": 2}') is None
     assert parse_scores("no json here") is None
 
 
-def test_parse_scores_regex_fallback():
-    # note 复读把 JSON 撑爆, 分数在坏掉之前
-    note_loop = (
-        '{"evidence": 4, "strategy": 3, "profile": 3, "note": "Both traces infer '
-        "a preference for racing games, and the user is a racing fan, and the user"
+@pytest.mark.parametrize("heading", ["Scores\n", "Scores: ", "**Scores**\n", ""])
+def test_parse_scores_prefers_final_object(heading):
+    earlier = 'Coverage: 1/2 vs 1/3. Draft {"position": 0, "coverage": 0, "relation": 0, "profile": 0}'
+    expected = dict(zip(SCORE_KEYS, (4, 3, 1, 2)))
+    assert parse_scores(f"{earlier}\n{heading}{json.dumps(expected)}") == expected
+
+
+@pytest.mark.parametrize("output", [
+    '{"position": 4, "coverage": 3, "relation": 1, "profile": 2, "note": "incomplete',
+    '{ position: 4, coverage: 3, relation: 1, profile: 2 }',
+    '{"position":": 4, "coverage": 3, "relation": 1, "profile": 2',
+])
+def test_parse_scores_regex_fallback(output):
+    assert parse_scores(f"Coverage: 1/2 vs 2/3.\nScores\n{output}") == dict(
+        zip(SCORE_KEYS, (4, 3, 1, 2))
     )
-    assert parse_scores(note_loop) == dict(zip(K3, (4, 3, 3)))
-    # 无引号键 / 多余引号冒号
-    assert parse_scores("{ evidence: 4, strategy: 3, profile: 3 }") == dict(zip(K3, (4, 3, 3)))
-    assert parse_scores('{"evidence":": 4, "strategy": 3, "profile": 3') == dict(
-        zip(K3, (4, 3, 3))
-    )
-    # 某键的值退化为文本(无数字) -> 整体回退 None
-    assert parse_scores('{"evidence": the the the, "strategy": 3, "profile": 3}') is None
+
+
+@pytest.mark.parametrize("output", [
+    '',
+    '{"position": 4, "coverage": 3, "relation": 1}',
+    '{"position": 4, "coverage": 3, "relation": 1}\nprofile: 2',
+    '{"position": unknown, "coverage": 3, "relation": 1, "profile": 2}',
+    '{"position": 1/2, "coverage": 3, "relation": 1, "profile": 2}',
+])
+def test_parse_scores_requires_all_scores_in_final_object(output):
+    earlier = '{"position": 0, "coverage": 0, "relation": 0, "profile": 0}'
+    assert parse_scores(f"Reasoning draft: {earlier}\nScores\n{output}") is None
 
 
 def test_block_round_trip():
@@ -98,12 +113,38 @@ def test_judge_similarity_and_diversity_from_scores():
     judge = LLMJudge()
     a = render_block(["<a_1><b_1><c_1> - A"], "cot a")
     b = render_block(["<a_2><b_2><c_2> - B"], "cot b")
-    judge.judge_pairs = lambda pairs: [{k: 4 for k in K3} for _ in pairs]
+    judge.judge_pairs = lambda pairs: [{k: 4 for k in SCORE_KEYS} for _ in pairs]
     assert judge.similarity(a, b) == pytest.approx(1.0)
     assert judge.diversity(a, b) == pytest.approx(0.0)
-    judge.judge_pairs = lambda pairs: [{k: 1 for k in K3} for _ in pairs]
-    assert judge.diversity(a, b) == pytest.approx(0.75)
-    assert judge.diversities(a, [b, b]) == pytest.approx([0.75, 0.75])
+    judge.judge_pairs = lambda pairs: [dict(zip(SCORE_KEYS, (4, 1, 2, 0))) for _ in pairs]
+    assert judge.similarity(a, b) == pytest.approx(7 / 16)
+    assert judge.diversity(a, b) == pytest.approx(9 / 16)
+    assert judge.diversities(a, [b, b]) == pytest.approx([9 / 16, 9 / 16])
+
+
+def test_judge_reads_visible_analysis_then_scores(monkeypatch):
+    scores = dict(zip(SCORE_KEYS, (4, 3, 1, 2)))
+    analysis = "Position: A Earlier only, B Earlier only.\nCoverage: 1/2 vs 2/3."
+    outputs = iter([f"{analysis}\nScores\n{json.dumps(scores)}", analysis])
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=self)
+
+        async def create(self, **request):
+            assert request["max_tokens"] > 64
+            content = next(outputs)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+        async def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeClient))
+    judge = LLMJudge()
+    trace = render_block([f"{GT} - Game"], "CoT")
+    assert judge.judge_pairs([(trace, trace), (trace, trace)]) == [scores, dict.fromkeys(SCORE_KEYS, 2)]
+    assert judge.last_parsed == [True, False]
+    assert judge.n_fallback == 1
 
 
 def _resp(cot, answer):

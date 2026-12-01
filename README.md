@@ -251,9 +251,9 @@ make games-sidreasoner-think MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage
 
 ## LLM-Judge 多样性 reward
 
-TD 度量换成 LLM-as-a-Judge: judge 看双方用户历史, 对两条 CoT 的
-evidence / strategy / profile 三个维度各评 0-4 相似度, `sim = mean/4`,
-`TD = 1 - sim`。其余(DIVER 塑形/门控/合并)与 BLEU 版一致。
+Judge 结合双方用户历史，比较引用位置（`position`）、覆盖比例（`coverage`）、
+物品关系（`relation`）和偏好推断结构（`profile`）。每维相似度为 0–4 分，
+四个分数等权，`sim = mean/4`，`TD = 1 - sim`。
 
 ```bash
 # 1) 启动 judge 服务(单独一张卡; 端口/模型名与 config 的 judge_* 对齐)
@@ -270,12 +270,13 @@ make games-sidreasoner-reward-probe ARGS="--diversity llmjudge --correctness rol
 make games-sidreasoner-rl-beam-llmjudge
 ```
 
-- 仅支持 vLLM OpenAI 兼容服务(`/v1/chat/completions`); judge 请求关闭
-  thinking(`enable_thinking=false`), temperature=0。
+- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。Judge 先在回复正文写出
+  各维的分类依据，再输出四维分数 JSON。请求使用 `enable_thinking=false` 和 temperature=0。
 - `JUDGE_URL` / `JUDGE_MODEL` / `JUDGE_CONCURRENCY` 环境变量可覆盖
   `config/sidreasoner.py` 的 `rl.inter_query_diversity.judge_*`。
-- judge 解析失败按全维 2 分回退, 训练日志 `judge_calls` / `judge_fallback`
-  记录调用量与回退量。探针参数与 JSON 指标见
+- 训练中解析失败按全维 2 分回退，日志 `judge_calls` / `judge_fallback`
+  记录调用量与回退量。离线探针对每条至少有两个成功评分邻居的 rollout 报告原始
+  Judge 相似度的均值和总体标准差。探针参数与 JSON 指标见
   [离线 reward 探针](docs/sidreasoner_inter_query_diversity.md#7-离线-reward-探针)。
 
 # 4. 自建 SID(独立训练 RQ-VAE)
