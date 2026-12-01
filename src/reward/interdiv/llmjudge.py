@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import re
+from urllib.parse import urlsplit
 
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_prompt.txt")
 BLOCK_SEP = "\n<<COT>>\n"
@@ -140,9 +141,13 @@ class LLMJudge:
         self.last_scores = []
 
     async def _judge_async(self, pairs: list) -> list:
-        from openai import AsyncOpenAI
+        from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
-        client = AsyncOpenAI(base_url=self.base_url, api_key="EMPTY")
+        client_options = {}
+        # Match the managed Judge's health check and connect directly to loopback.
+        if urlsplit(self.base_url).hostname in {"localhost", "127.0.0.1", "::1"}:
+            client_options["http_client"] = DefaultAsyncHttpxClient(trust_env=False)
+        client = AsyncOpenAI(base_url=self.base_url, api_key="EMPTY", **client_options)
         sem = asyncio.Semaphore(self.concurrency)
 
         async def one(a: str, b: str):

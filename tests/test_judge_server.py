@@ -1,9 +1,40 @@
 from contextlib import contextmanager
+import signal
+import subprocess
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
 from src.reward.interdiv import judge_server
+
+
+def test_stop_server_lets_api_shut_down_its_engine(monkeypatch):
+    shutdown = Mock()
+    shutdown.server.poll.return_value = None
+    shutdown.server.wait.return_value = 0
+    monkeypatch.setattr(judge_server.os, "killpg", shutdown.killpg)
+
+    judge_server._stop_server(shutdown.server)
+
+    assert shutdown.mock_calls == [
+        call.server.poll(), call.server.terminate(), call.server.wait(timeout=15),
+    ]
+
+
+@pytest.mark.parametrize(("exit_code", "times_out"), [(None, True), (None, False), (1, False)])
+def test_stop_server_kills_process_group_when_api_cannot_clean_up(monkeypatch, exit_code, times_out):
+    shutdown = Mock()
+    shutdown.server.pid = 1234
+    shutdown.server.poll.return_value = exit_code
+    shutdown.server.wait.return_value = -signal.SIGTERM
+    if times_out:
+        shutdown.server.wait.side_effect = [subprocess.TimeoutExpired("judge", 15), -signal.SIGKILL]
+    monkeypatch.setattr(judge_server.os, "killpg", shutdown.killpg)
+
+    judge_server._stop_server(shutdown.server)
+
+    assert shutdown.mock_calls[-2:] == [call.killpg(1234, signal.SIGKILL), call.server.wait()]
 
 
 @pytest.mark.parametrize(("profile", "fraction", "context", "slots"), [

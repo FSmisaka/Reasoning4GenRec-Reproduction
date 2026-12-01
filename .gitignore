@@ -20,6 +20,8 @@ htmlcov/
 # ---------- 数据（raw / interim / processed 均不入库）----------
 data/*
 !data/.gitkeep
+flash_attn-2.7.4.post1+cu12torch2.6cxx11abiFALSE-cp311-cp311-linux_x86_64.whl
+flashinfer_python-0.2.2.post1+cu124torch2.6-cp38-abi3-linux_x86_64.whl
 
 # ---------- 训练工件 ----------
 artifacts/*
@@ -29,7 +31,8 @@ runs/*
 checkpoints/
 output/
 outputs/
-results/diversity/
+results/
+temp/
 *.pt
 *.ckpt
 *.safetensors

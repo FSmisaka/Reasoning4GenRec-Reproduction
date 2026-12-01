@@ -122,13 +122,24 @@ def test_judge_similarity_and_diversity_from_scores():
     assert judge.diversities(a, [b, b]) == pytest.approx([9 / 16, 9 / 16])
 
 
-def test_judge_reads_visible_analysis_then_scores(monkeypatch):
+@pytest.mark.parametrize(("base_url", "local"), [
+    ("http://127.0.0.1:52073/v1", True),
+    ("http://localhost:8000/v1", True),
+    ("http://[::1]:8000/v1", True),
+    ("https://judge.example/v1", False),
+])
+def test_judge_reads_visible_analysis_then_scores(monkeypatch, base_url, local):
     scores = dict(zip(SCORE_KEYS, (4, 3, 1, 2)))
     analysis = "Position: A Earlier only, B Earlier only.\nCoverage: 1/2 vs 2/3."
     outputs = iter([f"{analysis}\nScores\n{json.dumps(scores)}", analysis])
 
     class FakeClient:
         def __init__(self, **kwargs):
+            assert kwargs["base_url"] == base_url
+            if local:
+                assert kwargs["http_client"].trust_env is False
+            else:
+                assert "http_client" not in kwargs
             self.chat = SimpleNamespace(completions=self)
 
         async def create(self, **request):
@@ -139,8 +150,10 @@ def test_judge_reads_visible_analysis_then_scores(monkeypatch):
         async def close(self):
             pass
 
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeClient))
-    judge = LLMJudge()
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=FakeClient, DefaultAsyncHttpxClient=SimpleNamespace,
+    ))
+    judge = LLMJudge(base_url=base_url)
     trace = render_block([f"{GT} - Game"], "CoT")
     assert judge.judge_pairs([(trace, trace), (trace, trace)]) == [scores, dict.fromkeys(SCORE_KEYS, 2)]
     assert judge.last_parsed == [True, False]

@@ -63,18 +63,22 @@ def _wait_for_model(server, base_url, model_name):
 
 
 def _stop_server(server):
+    # Let vLLM's API process stop its engine. Signalling the whole group first
+    # can deliver a second SIGTERM while the engine is running exit callbacks.
+    if server.poll() is None:
+        server.terminate()
+        try:
+            if server.wait(timeout=15) == 0:
+                return
+        except subprocess.TimeoutExpired:
+            pass
+
+    # The API may have exited before cleaning up its workers.
     try:
-        os.killpg(server.pid, signal.SIGTERM)
+        os.killpg(server.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    try:
-        server.wait(timeout=15)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(server.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        server.wait()
+    server.wait()
 
 
 @contextmanager
