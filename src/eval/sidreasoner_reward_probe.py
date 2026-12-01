@@ -2,11 +2,13 @@
 
 import argparse
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 import importlib.util
 from itertools import combinations
 import json
 import math
+import os
 from pathlib import Path
 import random
 from statistics import fmean, pstdev
@@ -43,6 +45,19 @@ def parse_overrides(values):
             overrides[key] = json.loads(raw)
         except json.JSONDecodeError:
             overrides[key] = raw
+    return overrides
+
+
+def _probe_reward_overrides(args):
+    overrides = parse_overrides(args.reward_kwargs)
+    if args.diversity == "llmjudge":
+        for setting, variable in (
+            ("judge_base_url", "JUDGE_URL"),
+            ("judge_model", "JUDGE_MODEL"),
+            ("judge_concurrency", "JUDGE_CONCURRENCY"),
+        ):
+            if setting not in overrides and (value := os.environ.get(variable)):
+                overrides[setting] = int(value) if setting == "judge_concurrency" else value
     return overrides
 
 
@@ -103,8 +118,9 @@ def normalize_custom_diversity(rows, results, mode, success_mode, sid_length):
     return prepared
 
 
-def configure_reward(cfg, category, meta, args):
-    overrides = parse_overrides(args.reward_kwargs)
+def configure_reward(cfg, category, meta, args, *, overrides=None):
+    if overrides is None:
+        overrides = _probe_reward_overrides(args)
     if overrides.get("combine", "add") != "add":
         raise ValueError("离线探针的正确性与多样性 reward 使用加法合并（combine=add）。")
 
@@ -541,7 +557,13 @@ def main(argv=None, cfg=None):
     suffix = sid_suffix(cfg["data"])
     cache = args.cache or default_cache_path(cfg, category)
     reward = args.diversity
-    with cache.open(encoding="utf-8") as handle:
+    out = args.out or Path("results/reward_probe") / (
+        f"{category}{suffix}_stage2_test_{args.correctness}_{reward}.json"
+    )
+    if (args.out is not None or reward != "ngram") and cache.resolve() == out.resolve():
+        parser.error("--out 需要使用与 rollout 缓存不同的路径。")
+    overrides = _probe_reward_overrides(args)
+    with cache.open(encoding="utf-8") as handle, ExitStack() as stack:
         meta = json.loads(handle.readline())["meta"]
         if (
             meta["cache_version"] != CACHE_VERSION
@@ -549,16 +571,29 @@ def main(argv=None, cfg=None):
             or meta["sid_suffix"] != suffix
         ):
             raise ValueError("缓存的版本、数据集或 SID 设置与当前探针不匹配。")
-        score, settings = configure_reward(cfg, category, meta, args)
-        report = analyze((json.loads(line) for line in handle), meta, score, reward, args.case_seed)
+        if (
+            reward == "llmjudge"
+            and os.environ.get("JUDGE_AUTOSTART") == "1"
+            and "judge_base_url" not in overrides
+        ):
+            from src.reward.interdiv.judge_server import DEFAULT_JUDGE_URL, local_judge
 
-    label = reward
-    if args.diversity == "ngram":
-        label += f"_n{settings['diversity']['ngram_n']}"
-    label = f"{args.correctness}_{label}"
-    out = args.out or Path("results/reward_probe") / f"{category}{suffix}_stage2_test_{label}.json"
-    if cache.resolve() == out.resolve():
-        parser.error("--out 需要使用与 rollout 缓存不同的路径。")
+            judge_cfg = cfg["rl"].get("inter_query_diversity", {})
+            if judge_cfg.get("judge_base_url", DEFAULT_JUDGE_URL) == DEFAULT_JUDGE_URL:
+                model_name = overrides.get("judge_model", judge_cfg.get("judge_model", "Qwen3-1.7B"))
+                base_url, concurrency = stack.enter_context(local_judge(
+                    profile="probe",
+                    model_name=str(model_name),
+                    concurrency=overrides.get("judge_concurrency"),
+                    model_path=cfg.get("model", {}).get("base_model"),
+                ))
+                overrides.update(judge_base_url=base_url, judge_concurrency=concurrency)
+        score, settings = configure_reward(cfg, category, meta, args, overrides=overrides)
+        if args.out is None and reward == "ngram":
+            out = out.with_stem(f"{out.stem}_n{settings['diversity']['ngram_n']}")
+            if cache.resolve() == out.resolve():
+                parser.error("--out 需要使用与 rollout 缓存不同的路径。")
+        report = analyze((json.loads(line) for line in handle), meta, score, reward, args.case_seed)
     with atomic_output(out) as handle:
         json.dump({
             "meta": {

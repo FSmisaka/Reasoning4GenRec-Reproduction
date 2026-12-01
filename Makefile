@@ -320,7 +320,7 @@ $(1)-sidreasoner-rollout-cache:
 	DATASET=$(1) $(PY) -m src.eval.sidreasoner_rollout_cache $$$${ARGS:-}
 
 $(1)-sidreasoner-reward-probe:
-	DATASET=$(1) $(PY) -m src.eval.sidreasoner_reward_probe $$$${ARGS:-}
+	DATASET=$(1) JUDGE_AUTOSTART="$$$${JUDGE_AUTOSTART:-1}" $(PY) -m src.eval.sidreasoner_reward_probe $$$${ARGS:-}
 endef
 $(eval $(call SIDREASONER_REWARD_PROBE_TARGET,games))
 $(eval $(call SIDREASONER_REWARD_PROBE_TARGET,office))

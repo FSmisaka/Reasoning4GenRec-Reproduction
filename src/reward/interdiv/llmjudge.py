@@ -8,7 +8,7 @@ CoT，先写分类依据，再输出各维 0–4 相似度。sim = mean(score) /
 ``render_block(history_lines, cot)`` 渲染的块, 内部按 ``<<COT>>`` 行
 切开历史与 CoT 再填模板。
 
-judge 服务(需提前启动, 见 README):
+使用独立 Judge 时的启动命令（Make 入口默认托管本机服务，见 README）：
     vllm serve ../Qwen3-1.7B --served-model-name Qwen3-1.7B --port 8000
 """
 

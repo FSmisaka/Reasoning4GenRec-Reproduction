@@ -1,0 +1,68 @@
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from src.reward.interdiv import judge_server
+
+
+@pytest.mark.parametrize(("profile", "fraction", "context", "slots"), [
+    ("probe", "0.50000000", "4096", 64),
+    ("train", "0.17500000", "16384", 16),
+])
+def test_local_judge_uses_single_gpu_and_cleans_up(monkeypatch, tmp_path, profile, fraction, context, slots):
+    for name in ("JUDGE_MODEL_PATH", "JUDGE_MEMORY_GIB", "JUDGE_MAX_MODEL_LEN"):
+        monkeypatch.delenv(name, raising=False)
+    events = []
+    server = SimpleNamespace()
+    monkeypatch.setattr(judge_server, "_select_gpu", lambda: ("0", 80.0, 81154 / 1024))
+    monkeypatch.setattr(judge_server, "_local_port", lambda: 18000)
+
+    def start(command, *, env, start_new_session):
+        assert command[command.index("--model") + 1] == str(tmp_path)
+        assert command[command.index("--gpu-memory-utilization") + 1] == fraction
+        assert command[command.index("--max-model-len") + 1] == context
+        assert command[command.index("--max-num-seqs") + 1] == str(slots)
+        assert env["CUDA_VISIBLE_DEVICES"] == "0" and env["VLLM_USE_V1"] == "0"
+        assert start_new_session
+        return server
+
+    def wait(child, url, model):
+        assert (child, url, model) == (server, "http://127.0.0.1:18000/v1", "judge")
+        events.append("ready")
+
+    monkeypatch.setattr(judge_server.subprocess, "Popen", start)
+    monkeypatch.setattr(judge_server, "_wait_for_model", wait)
+    monkeypatch.setattr(judge_server, "_stop_server", lambda child: events.append(child))
+    with pytest.raises(RuntimeError, match="test caller failure"), judge_server.local_judge(
+        profile=profile, model_name="judge", model_path=tmp_path,
+    ) as (url, concurrency):
+        assert events == ["ready"]
+        assert url == "http://127.0.0.1:18000/v1" and concurrency == slots
+        raise RuntimeError("test caller failure")
+    assert events == ["ready", server]
+
+
+def test_training_supervisor_wires_ready_judge(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+
+    @contextmanager
+    def serve(**kwargs):
+        assert kwargs == {"profile": "train", "model_name": "judge", "concurrency": 12}
+        yield "http://127.0.0.1:18000/v1", 12
+
+    def run(command, *, env, check):
+        assert command == [
+            "python", "-m", "verl.trainer.main_ppo",
+            "+custom_reward_function.reward_kwargs.judge_base_url=http://127.0.0.1:18000/v1",
+            "+custom_reward_function.reward_kwargs.judge_concurrency=12",
+        ]
+        assert env["CUDA_VISIBLE_DEVICES"] == "0" and env["VLLM_USE_V1"] == "0"
+        assert not check
+        return SimpleNamespace(returncode=3)
+
+    monkeypatch.setattr(judge_server, "local_judge", serve)
+    monkeypatch.setattr(judge_server.subprocess, "run", run)
+    assert judge_server.main([
+        "--model-name", "judge", "--concurrency", "12", "--", "python", "-m", "verl.trainer.main_ppo",
+    ]) == 3

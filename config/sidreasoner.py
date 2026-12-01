@@ -250,7 +250,7 @@ CONFIG: Dict[str, Any] = {
             #   INTER_DIV_METRIC=ngram|llmjudge 会强制覆盖。
             "similarity": "bleu",
             "ngram_n": 1,                   # ngram_jaccard 的 n 阶数
-            # ---- 以下仅 llmjudge 使用(需先起 vLLM 服务, 见 README) ----
+            # ---- 以下仅 llmjudge 使用（默认地址在 Make 入口启用单卡托管，见 README） ----
             "judge_base_url": "http://localhost:8000/v1",
             "judge_model": "Qwen3-1.7B",   # vllm serve ../Qwen3-1.7B --served-model-name Qwen3-1.7B
             "judge_concurrency": 32,        # judge 并发请求上限

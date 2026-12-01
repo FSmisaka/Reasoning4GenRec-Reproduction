@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import numpy as np
@@ -47,6 +48,7 @@ def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path
     }
     monkeypatch.setenv("DATASET", "games")
     monkeypatch.setenv("SID_SET", "official")
+    monkeypatch.delenv("JUDGE_AUTOSTART", raising=False)
     embeddings = tmp_path / "users.npz"
     np.savez(
         embeddings, split=["test"] * 7, index=np.arange(7), embeddings=np.eye(7),
@@ -142,6 +144,86 @@ def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path
         "eligible_rollout_count": 0, "compared_pair_count": 0,
         "mean_of_rollout_means": None, "mean_of_rollout_stds": None, "rollouts": [],
     }
+
+
+def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(tmp_path, monkeypatch):
+    from src.reward.interdiv import judge_server
+    from src.reward.interdiv.llmjudge import LLMJudge, SCORE_KEYS
+
+    monkeypatch.setenv("DATASET", "games")
+    monkeypatch.setenv("SID_SET", "official")
+    monkeypatch.setenv("JUDGE_AUTOSTART", "1")
+    for key in ("JUDGE_URL", "JUDGE_MODEL", "JUDGE_CONCURRENCY"):
+        monkeypatch.delenv(key, raising=False)
+
+    embeddings = tmp_path / "users.npz"
+    np.savez(
+        embeddings, split=["test"] * 2, index=[0, 1], embeddings=np.eye(2),
+        history_items=[[0], [1]], meta=json.dumps({"category": "Video_Games"}),
+    )
+    cache = tmp_path / "cache.jsonl"
+    cache.write_text(json.dumps({"meta": {
+        "cache_version": CACHE_VERSION, "category": "Video_Games", "sid_suffix": "",
+        "model": "unused", "rollout_n": 1, "sid_length": 3, "n_queries": 2,
+    }}) + "\n" + json.dumps({"queries": [
+        query(i, [(SHARED, GT, [GT])]) for i in range(2)
+    ]}) + "\n")
+    cfg = {
+        "data": {"categories": {"games": "Video_Games"}},
+        "model": {"base_model": "configured-base"},
+        "rl": {"inter_query_diversity": {
+            "user_embedding_path": str(embeddings), "judge_model": "configured-name",
+            "judge_concurrency": 32,
+        }},
+    }
+    managed_url = "http://127.0.0.1:9000/v1"
+    events = []
+
+    @contextmanager
+    def fake_local_judge(**kwargs):
+        events.append(kwargs)
+        try:
+            yield managed_url, kwargs["concurrency"] or 64
+        finally:
+            events.append("stopped")
+
+    def judge_pairs(self, pairs):
+        if self.base_url == managed_url:
+            assert events[-1] != "stopped"
+        self.last_parsed = [True] * len(pairs)
+        return [dict.fromkeys(SCORE_KEYS, 4) for _ in pairs]
+
+    monkeypatch.setattr(judge_server, "local_judge", fake_local_judge)
+    monkeypatch.setattr(LLMJudge, "judge_pairs", judge_pairs)
+    args = ["--cache", str(cache), "--diversity", "llmjudge", "--correctness", "rollout-beam",
+            "--out", str(tmp_path / "judge.json")]
+
+    def settings(extra=()):
+        out = main([*args, *extra], cfg)
+        return json.loads(out.read_text())["meta"]["settings"]["diversity"]
+
+    local = settings()
+    assert local["judge_base_url"] == managed_url
+    assert local["judge_concurrency"] == 64
+    assert events == [{"profile": "probe", "model_name": "configured-name", "concurrency": None,
+                       "model_path": "configured-base"}, "stopped"]
+    assert cfg["rl"]["inter_query_diversity"]["judge_concurrency"] == 32
+
+    monkeypatch.setenv("JUDGE_URL", "http://judge.example:8000/v1")
+    monkeypatch.setenv("JUDGE_MODEL", "env-name")
+    monkeypatch.setenv("JUDGE_CONCURRENCY", "12")
+    external = settings(["--reward-kwargs", "judge_model=cli-name"])
+    assert external["judge_base_url"] == "http://judge.example:8000/v1"
+    assert external["judge_model"] == "cli-name"
+    assert external["judge_concurrency"] == 12
+    assert len(events) == 2
+
+    cli = settings(["--reward-kwargs", "judge_base_url=http://other.example:8000/v1",
+                    "--reward-kwargs", "judge_concurrency=8"])
+    assert cli["judge_base_url"] == "http://other.example:8000/v1"
+    assert cli["judge_model"] == "env-name"
+    assert cli["judge_concurrency"] == 8
+    assert len(events) == 2
 
 
 def test_probe_replays_test_split_with_rollout_beam(tmp_path, monkeypatch):

@@ -284,7 +284,7 @@ make games-sidreasoner-rl-ngram       # 产物 ..._Qwen3-1.7B_steprule_ngram
 # 3) Rollout-Beam 底座(需修改版 verl fork)
 make games-sidreasoner-rl-beam-bleu   # 产物 ..._Qwen3-1.7B_rolloutbeam_bleu
 make games-sidreasoner-rl-beam-ngram  # 产物 ..._Qwen3-1.7B_rolloutbeam_ngram
-make games-sidreasoner-rl-beam-llmjudge  # LLM-Judge 语义多样性(先起 vllm serve, 见 README)
+make games-sidreasoner-rl-beam-llmjudge  # 单卡训练与托管 Judge，显存预算见 README
 make games-sidreasoner-rl-beam-niche     # Niche 小众物品多样性(先跑 1b)
 
 # 4) 通用入口(任意组合; COMBINE=mul 为乘法: R' = R*(1+intrinsic))

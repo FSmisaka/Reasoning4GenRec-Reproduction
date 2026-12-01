@@ -74,14 +74,6 @@ print(rl["nnodes"], rl["train_batch_size"],
 EOF
 )
 
-# GPU 选择: 显式指定优先; 否则自动挑选至多 NGPUS_WANT 张空闲卡,
-# n_gpus_per_node 以实际挑选到的卡数为准
-if [[ -z "${CUDA_VISIBLE_DEVICES:-}" ]]; then
-  CUDA_VISIBLE_DEVICES=$(bash scripts/sidreasoner/pick_gpus.sh "${NGPUS_WANT:-4}")
-  export CUDA_VISIBLE_DEVICES
-  echo ">>> 未指定 GPU, 自动选择空闲卡: ${CUDA_VISIBLE_DEVICES}"
-fi
-N_GPUS=$(echo "${CUDA_VISIBLE_DEVICES}" | tr ',' '\n' | wc -l | tr -d ' ')
 if [[ "${USE_WANDB}" == "True" ]]; then
     LOGGER="['console','wandb']"
 else
@@ -166,6 +158,9 @@ case "${INTER_DIV}" in
   *) INTER_DIV=False ;;
 esac
 INTERDIV_FLAGS=""
+managed_judge=false
+judge_flags=()
+trainer_args=("$@")
 if [[ "${INTER_DIV}" == "True" ]]; then
   read -r IQD_ENC IQD_PATH IQD_K IQD_JAC IQD_LI IQD_LF IQD_DS IQD_GAMMA \
         IQD_SIGMA IQD_DIVLEN IQD_SEED IQD_SUCCESS IQD_REF IQD_SMOOTH IQD_TDNORM \
@@ -221,6 +216,48 @@ EOF
   [[ -n "${JUDGE_URL:-}" ]] && IQD_JURL="${JUDGE_URL}"
   [[ -n "${JUDGE_MODEL:-}" ]] && IQD_JMODEL="${JUDGE_MODEL}"
   [[ -n "${JUDGE_CONCURRENCY:-}" ]] && IQD_JCONC="${JUDGE_CONCURRENCY}"
+
+  # 允许 Hydra 直接指定服务地址或覆盖模型、并发。每项只传一次。
+  judge_url_override=""
+  judge_model_override=""
+  judge_concurrency_override=""
+  for arg in "$@"; do
+    key="${arg%%=*}"
+    key="${key#++}"
+    case "${key#+}" in
+      custom_reward_function.reward_kwargs.judge_base_url) judge_url_override="${arg}" ;;
+      custom_reward_function.reward_kwargs.judge_model) judge_model_override="${arg}" ;;
+      custom_reward_function.reward_kwargs.judge_concurrency) judge_concurrency_override="${arg}" ;;
+    esac
+  done
+  if [[ "${IQD_SIM}" == "llmjudge" && "${JUDGE_AUTOSTART:-1}" == "1" &&
+        -z "${JUDGE_URL:-}${judge_url_override}" && "${IQD_JURL}" == "http://localhost:8000/v1" ]]; then
+    managed_judge=true
+    judge_concurrency="${JUDGE_CONCURRENCY:-}"
+    if [[ -n "${judge_model_override}" ]]; then
+      IQD_JMODEL="${judge_model_override#*=}"
+    fi
+    if [[ -n "${judge_concurrency_override}" ]]; then
+      judge_concurrency="${judge_concurrency_override#*=}"
+      trainer_args=()
+      for arg in "$@"; do
+        if [[ "${arg}" != "${judge_concurrency_override}" ]]; then
+          trainer_args+=("${arg}")
+        fi
+      done
+    fi
+  else
+    if [[ -z "${judge_url_override}" ]]; then
+      judge_flags+=("+custom_reward_function.reward_kwargs.judge_base_url=${IQD_JURL}")
+    fi
+    if [[ -z "${judge_concurrency_override}" ]]; then
+      judge_flags+=("+custom_reward_function.reward_kwargs.judge_concurrency=${IQD_JCONC}")
+    fi
+  fi
+  if [[ -z "${judge_model_override}" ]]; then
+    judge_flags+=("+custom_reward_function.reward_kwargs.judge_model=${IQD_JMODEL}")
+  fi
+
   # 合并方式: COMBINE(add|mul) 环境变量覆盖 config
   if [[ -n "${COMBINE:-}" ]]; then
     case "${COMBINE}" in
@@ -288,9 +325,6 @@ EOF
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.ngram_n=${IQD_NGRAM_N}"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.combine=${IQD_COMBINE}"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.model_path=$(pwd)/${STAGE2_CKPT}"
-  INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.judge_base_url=${IQD_JURL}"
-  INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.judge_model=${IQD_JMODEL}"
-  INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.judge_concurrency=${IQD_JCONC}"
   # niche(小众物品)多样性的离线产物与方法(其他度量忽略)
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.niche_dict_path=$(pwd)/${IQD_NICHE_DICT}"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.niche_lexstats_path=$(pwd)/${IQD_NICHE_LEX}"
@@ -308,6 +342,22 @@ EOF
     steprule) REWARD_SUFFIX="${REWARD_SUFFIX}_${IQD_CORR}_${IQD_METRIC_SUFFIX}" ;;
     *)        REWARD_SUFFIX="${REWARD_SUFFIX}_${IQD_METRIC_SUFFIX}" ;;
   esac
+fi
+
+# GPU 选择: 显式指定优先。托管 Judge 与训练共享一张卡。
+gpu_count_wanted=${NGPUS_WANT:-4}
+if [[ "${managed_judge}" == "true" ]]; then
+  gpu_count_wanted=1
+fi
+if [[ -z "${CUDA_VISIBLE_DEVICES:-}" ]]; then
+  CUDA_VISIBLE_DEVICES=$(bash scripts/sidreasoner/pick_gpus.sh "${gpu_count_wanted}")
+  export CUDA_VISIBLE_DEVICES
+  echo ">>> 未指定 GPU, 自动选择空闲卡: ${CUDA_VISIBLE_DEVICES}"
+fi
+N_GPUS=$(echo "${CUDA_VISIBLE_DEVICES}" | tr ',' '\n' | wc -l | tr -d ' ')
+if [[ "${managed_judge}" == "true" && "${N_GPUS}" != "1" ]]; then
+  echo "错误: 托管 LLM Judge 仅支持单卡。请用 CUDA_VISIBLE_DEVICES 指定一张卡，或设置 JUDGE_URL 连接独立服务。" >&2
+  exit 1
 fi
 
 EXPERIMENT_NAME="${CATEGORY}_stage3_rl_Qwen3-1.7B${SID_SUFFIX}${REWARD_SUFFIX}"
@@ -337,7 +387,45 @@ export PYTHONPATH="${VERL_HOME}:${PYTHONPATH:-}"
 # 与 expandable_segments 互斥, vLLM 会在引擎初始化时直接断言报错。
 mkdir -p "$(dirname "${train_log}")"
 
-${PY} -m verl.trainer.main_ppo \
+trainer_command=("${PY}" -m verl.trainer.main_ppo)
+memory_flags=()
+if [[ "${managed_judge}" == "true" ]]; then
+  judge_command=("${PY}" -m src.reward.interdiv.judge_server --model-name "${IQD_JMODEL}")
+  if [[ -n "${judge_concurrency}" ]]; then
+    judge_command+=(--concurrency "${judge_concurrency}")
+  fi
+  trainer_command=("${judge_command[@]}" -- "${trainer_command[@]}")
+  GPU_MEM_UTIL=0.35
+  memory_flags=(
+    actor_rollout_ref.actor.use_dynamic_bsz=True
+    actor_rollout_ref.actor.ppo_max_token_len_per_gpu=8192
+    actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=8192
+    actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu=8192
+  )
+  rollout_max_seqs=96
+  judge_nnodes=${NNODES}
+  judge_ngpus=${N_GPUS}
+  judge_tp_size=${TP_SIZE}
+  for arg in "$@"; do
+    key="${arg%%=*}"
+    key="${key#++}"
+    case "${key#+}" in
+      actor_rollout_ref.rollout.engine_kwargs.vllm.max_num_seqs) rollout_max_seqs="" ;;
+      actor_rollout_ref.rollout.tensor_model_parallel_size) judge_tp_size="${arg#*=}" ;;
+      trainer.n_gpus_per_node) judge_ngpus="${arg#*=}" ;;
+      trainer.nnodes) judge_nnodes="${arg#*=}" ;;
+    esac
+  done
+  if [[ "${judge_nnodes}" != "1" || "${judge_ngpus}" != "1" || "${judge_tp_size}" != "1" ]]; then
+    echo "错误: 托管 LLM Judge 要求 trainer.nnodes、trainer.n_gpus_per_node 和 rollout.tensor_model_parallel_size 均为 1。" >&2
+    exit 1
+  fi
+  if [[ -n "${rollout_max_seqs}" ]]; then
+    memory_flags+=("++actor_rollout_ref.rollout.engine_kwargs.vllm.max_num_seqs=${rollout_max_seqs}")
+  fi
+fi
+
+"${trainer_command[@]}" \
     algorithm.adv_estimator=grpo \
     data.train_files="$(pwd)/${DATA_DIR}/train.parquet" \
     data.val_files="$(pwd)/${DATA_DIR}/test.parquet" \
@@ -372,11 +460,13 @@ ${PY} -m verl.trainer.main_ppo \
     custom_reward_function.name="rule_base_reward" \
     ${REWARD_FLAGS} \
     ${INTERDIV_FLAGS} \
+    ${judge_flags[@]+"${judge_flags[@]}"} \
     trainer.project_name="${PROJECT}" \
     trainer.experiment_name="${EXPERIMENT_NAME}" \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
     trainer.save_freq=${SAVE_FREQ} \
     trainer.test_freq=${TEST_FREQ} \
-    trainer.total_epochs=${EPOCHS} ${path_flags[@]+"${path_flags[@]}"} "$@" \
+    trainer.total_epochs=${EPOCHS} ${path_flags[@]+"${path_flags[@]}"} \
+    ${memory_flags[@]+"${memory_flags[@]}"} ${trainer_args[@]+"${trainer_args[@]}"} \
     2>&1 | tee ${tee_args[@]+"${tee_args[@]}"} "${train_log}"
