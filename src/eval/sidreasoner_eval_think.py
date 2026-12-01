@@ -15,8 +15,10 @@ think_temperature=1.5 / think_top_p=0.95 采样生成思维链):
 - think_temperature == 0: 原贪心解码行为不变(单 seed, 文件名无 _seed)。
 
 启动: DATASET=games .venv/bin/python -m src.eval.sidreasoner_eval_think
+可用 --output 指定结果 JSON 文件路径。
 """
 
+import argparse
 import copy
 import json
 import os
@@ -386,12 +388,12 @@ def main(
 
         if save_per_seed:
             seed_json = f"{result_prefix}_seed{seed}{result_ext}"
-            os.makedirs(os.path.dirname(seed_json), exist_ok=True)
+            Path(seed_json).parent.mkdir(parents=True, exist_ok=True)
             with open(seed_json, "w") as f:
                 json.dump(test_data, f, indent=4)
             print(f"[eval] results saved to {seed_json}")
         elif not multi_seed:
-            os.makedirs(os.path.dirname(result_json_data), exist_ok=True)
+            Path(result_json_data).parent.mkdir(parents=True, exist_ok=True)
             with open(result_json_data, "w") as f:
                 json.dump(test_data, f, indent=4)
             print(f"[eval] results saved to {result_json_data}")
@@ -429,5 +431,14 @@ def main(
         print_aggregate(agg, title=f"{category} think eval")
 
 
+def cli(argv=None):
+    parser = argparse.ArgumentParser(description="SIDReasoner 思考模式评测")
+    parser.add_argument(
+        "--output", type=Path, metavar="FILE", help="输出 JSON 路径。默认根据模型和配置自动选择。",
+    )
+    args = parser.parse_args(argv)
+    main(result_json_data=args.output)
+
+
 if __name__ == "__main__":
-    main()
+    cli()
