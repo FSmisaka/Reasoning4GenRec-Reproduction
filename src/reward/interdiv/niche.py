@@ -156,7 +156,80 @@ def _cosine_vec(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b) / (na * nb))
 
 
-class NicheDiversityScorer:
+class NicheTextAnalyzer:
+    """使用流行度字典解析 CoT，无需加载句向量模型。"""
+
+    @staticmethod
+    def _require(path: str, what: str):
+        if not path or not os.path.exists(path):
+            raise FileNotFoundError(
+                f"未找到 niche {what}: {path!r}。先运行 "
+                "DATASET=<games|office|industrial> make <dataset>-sidreasoner-niche-data "
+                "生成离线产物。"
+            )
+
+    def __init__(self, path: str):
+        self._require(path, "流行度字典(popularity.json)")
+        with open(path, "r", encoding="utf-8") as f:
+            pop = json.load(f)
+        self.popularity_meta = pop.get("meta", {})
+        self.sid_to_item = {k: int(v) for k, v in pop.get("sid_to_item", {}).items()}
+        self.niche_items = {
+            int(k) for k, v in pop.get("items", {}).items() if v.get("niche")
+        }
+        if not self.popularity_meta or not pop.get("items"):
+            raise ValueError(f"流行度字典不完整(缺 meta/items): {path}")
+
+    def resolve_items(self, cot: str) -> set:
+        """CoT 中完整 SID 三元组 -> 物品 id 集合(幻觉 SID 丢弃)。"""
+        items = set()
+        for sid in SID_TRIPLET_RE.findall(cot or ""):
+            item = self.sid_to_item.get(sid)
+            if item is not None:
+                items.add(item)
+        return items
+
+    def classify_sentences(self, cot: str):
+        """返回 c2 使用的 (纯小众句集合, 纯大众句集合)。"""
+        niche_sents, pop_sents, _ = self.partition_sentences(cot)
+        return niche_sents, pop_sents
+
+    def partition_sentences(self, cot: str):
+        """按已知 SID 分为纯小众、纯大众和混合句，按压缩空白后的文本去重。"""
+        niche_sents, pop_sents, mixed_sents = set(), set(), set()
+        for sent in split_sentences(cot):
+            items = self.resolve_items(sent)
+            if not items:
+                continue
+            key = " ".join(sent.split())
+            niche = items & self.niche_items
+            if niche == items:
+                niche_sents.add(key)
+            elif not niche:
+                pop_sents.add(key)
+            else:
+                mixed_sents.add(key)
+        return niche_sents, pop_sents, mixed_sents
+
+    @staticmethod
+    def extract_summary(cot: str) -> str:
+        """最后一个 SID 所在句子之后的全部文本(不含该句)。
+
+        - 无 SID 或其后没有句界 -> ""(c3 取 0);
+        - "最后一个 SID" 按任意层 token 计(截断的半截 SID 也算边界)。
+        """
+        last = None
+        for m in SID_TOKEN_RE.finditer(cot or ""):
+            last = m
+        if last is None:
+            return ""
+        boundary = _SENT_BOUNDARY_RE.search(cot, last.end())
+        if boundary is None:
+            return ""
+        return cot[boundary.end() :].strip()
+
+
+class NicheDiversityScorer(NicheTextAnalyzer):
     """Niche 多样性 d(c1+c2+c3)/3(接口与 DiverBleu/NgramJaccard 的
     ``diversity`` 不同: 需要 CoT、Reference 列表与用户历史物品, 由
     InterQueryDiversityAddon 的 niche 分支批量调用)。
@@ -199,7 +272,7 @@ class NicheDiversityScorer:
         self.bm25_k1 = float(bm25_k1)
         self.bm25_b = float(bm25_b)
 
-        self._load_popularity(niche_dict_path)
+        super().__init__(niche_dict_path)
         self._load_lexstats(lexstats_path)
         self._sif_emb = self._sif_p = self._sif_common = self._sif_index = None
         if self.summary_method == "sif":
@@ -223,27 +296,6 @@ class NicheDiversityScorer:
     # ------------------------------------------------------------------ #
     # 离线产物加载
     # ------------------------------------------------------------------ #
-
-    @staticmethod
-    def _require(path: str, what: str):
-        if not path or not os.path.exists(path):
-            raise FileNotFoundError(
-                f"未找到 niche {what}: {path!r}。先运行 "
-                "DATASET=<games|office|industrial> make <dataset>-sidreasoner-niche-data "
-                "生成离线产物。"
-            )
-
-    def _load_popularity(self, path: str):
-        self._require(path, "流行度字典(popularity.json)")
-        with open(path, "r", encoding="utf-8") as f:
-            pop = json.load(f)
-        self.popularity_meta = pop.get("meta", {})
-        self.sid_to_item = {k: int(v) for k, v in pop.get("sid_to_item", {}).items()}
-        self.niche_items = {
-            int(k) for k, v in pop.get("items", {}).items() if v.get("niche")
-        }
-        if not self.popularity_meta or not pop.get("items"):
-            raise ValueError(f"流行度字典不完整(缺 meta/items): {path}")
 
     def _load_lexstats(self, path: str):
         self._require(path, "CoT 词表统计(cot_lexstats.json)")
@@ -278,43 +330,12 @@ class NicheDiversityScorer:
     # CoT 解析
     # ------------------------------------------------------------------ #
 
-    def resolve_items(self, cot: str) -> set:
-        """CoT 中完整 SID 三元组 -> 物品 id 集合(幻觉 SID 丢弃)。"""
-        items = set()
-        for sid in SID_TRIPLET_RE.findall(cot or ""):
-            item = self.sid_to_item.get(sid)
-            if item is not None:
-                items.add(item)
-        return items
-
-    def classify_sentences(self, cot: str):
-        """返回 c2 使用的 (纯小众句集合, 纯大众句集合)。"""
-        niche_sents, pop_sents, _ = self._partition_sentences(cot)
-        return niche_sents, pop_sents
-
-    def _partition_sentences(self, cot: str):
-        """按已知 SID 分为纯小众、纯大众和混合句，按压缩空白后的文本去重。"""
-        niche_sents, pop_sents, mixed_sents = set(), set(), set()
-        for sent in split_sentences(cot):
-            items = self.resolve_items(sent)
-            if not items:
-                continue
-            key = " ".join(sent.split())
-            niche = items & self.niche_items
-            if niche == items:
-                niche_sents.add(key)
-            elif not niche:
-                pop_sents.add(key)
-            else:
-                mixed_sents.add(key)
-        return niche_sents, pop_sents, mixed_sents
-
     def probe_cot_counts(self, cot: str, niche_history: frozenset[int]) -> dict:
         """离线探针的 CoT 计数，SID 按完整三元组去重。"""
         sids = set(SID_TRIPLET_RE.findall(cot))
         known = sids & self.sid_to_item.keys()
         niche = {sid for sid in known if self.sid_to_item[sid] in self.niche_items}
-        niche_sents, popular_sents, mixed_sents = self._partition_sentences(cot)
+        niche_sents, popular_sents, mixed_sents = self.partition_sentences(cot)
         return {
             "complete_sid_count": len(sids),
             "niche_sid_count": len(niche),
@@ -328,23 +349,6 @@ class NicheDiversityScorer:
                 "mixed": len(mixed_sents),
             },
         }
-
-    @staticmethod
-    def extract_summary(cot: str) -> str:
-        """最后一个 SID 所在句子之后的全部文本(不含该句)。
-
-        - 无 SID 或其后没有句界 -> ""(c3 取 0);
-        - "最后一个 SID" 按任意层 token 计(截断的半截 SID 也算边界)。
-        """
-        last = None
-        for m in SID_TOKEN_RE.finditer(cot or ""):
-            last = m
-        if last is None:
-            return ""
-        boundary = _SENT_BOUNDARY_RE.search(cot, last.end())
-        if boundary is None:
-            return ""
-        return cot[boundary.end() :].strip()
 
     # ------------------------------------------------------------------ #
     # 向量化

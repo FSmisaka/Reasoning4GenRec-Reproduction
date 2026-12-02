@@ -167,6 +167,37 @@ def default_sasrec_checkpoint(category: str, runs_root: str = "runs") -> str:
     )
 
 
+def build_configured_user_encoder(
+    encoder_type, category, iqd, *, device=None, sasrec_checkpoint=None, bge_item_embeddings=None,
+):
+    """为离线分析及 reward 缓存构造同配置的用户编码器。"""
+    from src.reward.user_represent import build_user_encoder
+
+    if encoder_type == "sasrec":
+        ckpt = sasrec_checkpoint or iqd.get("sasrec_checkpoint") or default_sasrec_checkpoint(
+            category
+        )
+        if not os.path.exists(ckpt):
+            raise FileNotFoundError(
+                f"未找到 SASRec checkpoint: {ckpt}。先运行 make <dataset>-sasrec, "
+                "或用 --sasrec-checkpoint / --encoder bge_mean 指定其他来源。"
+            )
+        return build_user_encoder("sasrec", checkpoint=ckpt, device=device)
+    if encoder_type == "bge_mean":
+        emb_path = (
+            bge_item_embeddings
+            or iqd.get("bge_item_embeddings")
+            or os.path.join("runs", "rqvae", category, "embeddings.npy")
+        )
+        if not os.path.exists(emb_path):
+            raise FileNotFoundError(
+                f"未找到 BGE 物品 embedding: {emb_path}。先运行 make <dataset>-rqvae-embed "
+                "或用 --bge-item-embeddings 指定路径。"
+            )
+        return build_user_encoder("bge_mean", item_embeddings=emb_path)
+    return build_user_encoder(encoder_type, **({"device": device} if device else {}))
+
+
 def extract(
     parquet_files: dict,
     encoder,
@@ -282,40 +313,10 @@ def main(argv=None, cfg=None):
             f"{data_dir} 下没有任何 {wanted} parquet。请先准备 Stage 3 RL 数据。"
         )
 
-    if encoder_type == "sasrec":
-        ckpt = args.sasrec_checkpoint or iqd.get("sasrec_checkpoint") or default_sasrec_checkpoint(
-            category
-        )
-        if not os.path.exists(ckpt):
-            raise FileNotFoundError(
-                f"未找到 SASRec checkpoint: {ckpt}。先运行 make <dataset>-sasrec, "
-                "或用 --sasrec-checkpoint / --encoder bge_mean 指定其他来源。"
-            )
-        from src.reward.user_represent import build_user_encoder
-
-        encoder = build_user_encoder("sasrec", checkpoint=ckpt, device=args.device)
-    elif encoder_type == "bge_mean":
-        emb_path = (
-            args.bge_item_embeddings
-            or iqd.get("bge_item_embeddings")
-            or os.path.join("runs", "rqvae", category, "embeddings.npy")
-        )
-        if not os.path.exists(emb_path):
-            raise FileNotFoundError(
-                f"未找到 BGE 物品 embedding: {emb_path}。先运行 make <dataset>-rqvae-embed "
-                "或用 --bge-item-embeddings 指定路径。"
-            )
-        from src.reward.user_represent import build_user_encoder
-
-        encoder = build_user_encoder("bge_mean", item_embeddings=emb_path)
-    else:
-        from src.reward.user_represent import build_user_encoder
-
-        encoder = build_user_encoder(
-            encoder_type,
-            **({"device": args.device} if args.device else {}),
-        )
-
+    encoder = build_configured_user_encoder(
+        encoder_type, category, iqd, device=args.device,
+        sasrec_checkpoint=args.sasrec_checkpoint, bge_item_embeddings=args.bge_item_embeddings,
+    )
     sid2item = build_sid_to_item(os.path.join(root, "index", f"{category}.index.json"))
     splits, indices, embeddings, histories, user_ids, user_id_aligned = extract(
         parquet_files,

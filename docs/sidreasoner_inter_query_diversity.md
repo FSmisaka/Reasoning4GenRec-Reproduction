@@ -495,6 +495,27 @@ make games-sidreasoner-rl-beam-niche    # 产物 ..._Qwen3-1.7B_rolloutbeam_nich
 make games-sidreasoner-reward-probe ARGS="--diversity niche --correctness rollout-beam"
 ```
 
+### 查看 Stage 3 CoT 与邻居总结段
+
+```bash
+.venv/bin/python -m src.analysis.sidreasoner_niche_cot \
+    results/sidreasoner/Games/think_rolloutbeam_niche/step_100.json
+```
+
+报告默认写入 `results/cot_inspection/Games/think_rolloutbeam_niche/step_100.json`，
+保留第一份输入在 `results/sidreasoner` 下的完整相对路径。
+`rollouts` 保留原始 CoT、总结段、纯小众句、纯大众句和混合句，以及各邻居的合格 CoT 和总结段。
+程序用评测 CSV 对齐 query 和用户 ID，从实际评测历史用配置的用户编码器计算向量，
+在输入文件涵盖的 query 中做 Top-K 检索，并沿用训练的同用户排除规则。
+先选 Top-K，再保留其中有合格 CoT 的邻居。它需要匹配评测 SID 集的 `popularity.json` 和 index，
+以及用户编码器资源，例如 SASRec checkpoint。
+
+评测明细每个 seed、每个 query 保存一条 CoT。可以传入同一 checkpoint 的多份 `*_seed*.json`，
+报告会保留各邻居在这些文件中的全部合格 CoT。`success` 用评测的 `predict[0]`
+按 `success_mode` 判定。参考 CoT 还需要 `close_found=true` 且达到 reward 的 CoT 长度门槛。
+旧明细缺少 `close_found` 时，该条 CoT 仍可查看，参考资格视为未知。
+非标准路径可加 `--dataset`，自定义测试集用 `--test-csv`，也可用 `--out` 指定输出。
+
 配置(`config/sidreasoner.py` 的 `rl.inter_query_diversity`, **全部参数走
 config, 不需要 export 环境变量**): `niche_dict_path` / `niche_lexstats_path`
 / `niche_sif_path`(默认 `<root>/niche/<Category>/...`)、
