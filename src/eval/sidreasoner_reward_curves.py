@@ -1,15 +1,13 @@
 """Stage 3 Reward 组成曲线: 逐 step 绘制正确性 / 多样性 / 总 reward 统计。
 
-数据来源(训练时自动写入, 每 train step 一行 JSONL, 由 rl.sh 指定路径
-logs/<Category>_stage3_rl_Qwen3-1.7B<后缀>_interdiv_metrics.jsonl):
+数据来源为训练写入的 reward 指标 JSONL，每个 train step 一行。
 
     critic/correctness_rewards/{mean,max,min}   正确性 reward(StepRule / Rollout-Beam)
     critic/diversity_rewards/{mean,max,min}     多样性 reward(BLEU / n-gram)
     critic/total_rewards/{mean,max,min}         总 reward(= verl critic/rewards)
 
-想展示哪些曲线, 改下方 DEFAULT_SERIES 即可(每行一条: label=图例,
-exp=实验名后缀(_bleu/_ngram/...), key=JSONL 字段); 命令行 --metrics
-可指定单个 JSONL 覆盖所有系列的 exp 解析。
+在 DEFAULT_SERIES 中为每条曲线填写图例 label、JSONL 字段 key 和
+日志路径 metrics（相对于仓库根目录）。--metrics 可让所有曲线读取同一个 JSONL。
 
 用法(需 .venv 内有 matplotlib):
   DATASET=games .venv/bin/python -m src.eval.sidreasoner_reward_curves
@@ -18,10 +16,10 @@ exp=实验名后缀(_bleu/_ngram/...), key=JSONL 字段); 命令行 --metrics
 """
 
 import argparse
-import glob
 import json
 import os
 import sys
+from pathlib import Path
 
 import matplotlib
 
@@ -36,7 +34,7 @@ from config import load_config  # noqa: E402
 from src.train.sidreasoner_artifacts import artifact_paths  # noqa: E402
 
 SAVE_DPI = 300
-LOGS_ROOT = "logs"
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # 配色与 sidreasoner_rl_curves.py 一致(蓝/红/灰主色 + 金色强调)
 C_BLUE = "#3572C6"
@@ -62,47 +60,50 @@ KEY_ALIASES = {
     "critic/total_rewards/mean": "augmented_reward_mean",
 }
 
-# 曲线注册表: 加新折线只需在此追加一行(label=图例, exp=实验名后缀,
-# key=JSONL 统计键); 也可在调用 plot_reward_curves(series=...) 时整体替换。
-# exp 会被拼进 logs/<C>_stage3_rl_Qwen3-1.7B*{exp}_interdiv_metrics.jsonl
-# (实验后缀 = _<corr>_<div>, 如 _steprule_ngram / _rolloutbeam_bleu)
-# 通配(兼容 _own 等 SID 后缀); 多个匹配取最新修改的文件。
+# 每条曲线用 metrics 指定 JSONL 的仓库相对路径，用 key 指定要绘制的字段。
+# 也可在调用 plot_reward_curves(series=...) 时整体替换。
 DEFAULT_SERIES = [
-    {"label": "niche1", "exp": "_rolloutbeam_niche",
+    {"label": "niche1",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "niche/c1_mean", "color": C_RED, "ls": "-", "marker": None},
-    {"label": "niche2", "exp": "_rolloutbeam_niche",
+    {"label": "niche2",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "niche/c2_mean", "color": C_BLUE, "ls": "-", "marker": None},
-    {"label": "niche3", "exp": "_rolloutbeam_niche",
+    {"label": "niche3",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "niche/c3_mean", "color": C_GRAY, "ls": "-", "marker": None},
 ]
 
-EXPERIMENT_SERIES = (
-    {"label": "Correctness", "key": "critic/correctness_rewards/mean", "color": C_BLUE},
-    {"label": "Diversity", "key": "critic/diversity_rewards/mean", "color": C_RED, "ls": "--"},
-    {"label": "Total", "key": "critic/total_rewards/mean", "color": C_GRAY, "ls": "-."},
-)
-
 '''
 DEFAULT_SERIES = [
-    {"label": "Correctness (Beam x n-gram)", "exp": "_rolloutbeam_ngram",
+    {"label": "Correctness (Beam x n-gram)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_ngram_interdiv_metrics.jsonl",
      "key": "critic/correctness_rewards/mean", "color": C_BLUE, "ls": ":", "marker": "v"},
-    {"label": "Diversity (Beam x n-gram)", "exp": "_rolloutbeam_ngram",
+    {"label": "Diversity (Beam x n-gram)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_ngram_interdiv_metrics.jsonl",
      "key": "critic/diversity_rewards/mean", "color": C_RED, "ls": ":", "marker": "D"},
-    {"label": "Total (Beam x n-gram)", "exp": "_rolloutbeam_ngram",
+    {"label": "Total (Beam x n-gram)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_ngram_interdiv_metrics.jsonl",
      "key": "critic/total_rewards/mean", "color": C_GRAY, "ls": "-.", "marker": "^"},
 
-    {"label": "Correctness (Beam x llmjudge)", "exp": "_rolloutbeam_llmjudge",
+    {"label": "Correctness (Beam x llmjudge)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_llmjudge_interdiv_metrics.jsonl",
      "key": "critic/correctness_rewards/mean", "color": C_BLUE, "ls": "-", "marker": None},
-    {"label": "Diversity (Beam x llmjudge)", "exp": "_rolloutbeam_llmjudge",
+    {"label": "Diversity (Beam x llmjudge)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_llmjudge_interdiv_metrics.jsonl",
      "key": "critic/diversity_rewards/mean", "color": C_RED, "ls": "-", "marker": None},
-    {"label": "Total (Beam x llmjudge)", "exp": "_rolloutbeam_llmjudge",
+    {"label": "Total (Beam x llmjudge)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_llmjudge_interdiv_metrics.jsonl",
      "key": "critic/total_rewards/mean", "color": C_GRAY, "ls": "-", "marker": None},
 
-    {"label": "Correctness (Beam x niche)", "exp": "_rolloutbeam_niche",
+    {"label": "Correctness (Beam x niche)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "critic/correctness_rewards/mean", "color": C_BLUE, "ls": "-", "marker": None},
-    {"label": "Diversity (Beam x niche)", "exp": "_rolloutbeam_niche",
+    {"label": "Diversity (Beam x niche)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "critic/diversity_rewards/mean", "color": C_RED, "ls": "-", "marker": None},
-    {"label": "Total (Beam x niche)", "exp": "_rolloutbeam_niche",
+    {"label": "Total (Beam x niche)",
+     "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "critic/total_rewards/mean", "color": C_GRAY, "ls": "-", "marker": None},
 ]
 '''
@@ -130,19 +131,6 @@ def setup_style():
             "savefig.facecolor": "white",
         }
     )
-
-
-def resolve_metrics_path(category: str, exp: str, logs_root: str = LOGS_ROOT):
-    """实验后缀 -> interdiv 指标 JSONL(通配 _own 等 SID 后缀, 取最新)。"""
-    pattern = os.path.join(
-        logs_root, f"{category}_stage3_rl_Qwen3-1.7B*{exp}_interdiv_metrics.jsonl"
-    )
-    matches = sorted(glob.glob(pattern), key=os.path.getmtime)
-    if not matches:
-        return None
-    if len(matches) > 1:
-        print(f"[warn] {pattern} 匹配 {len(matches)} 个文件, 取最新: {matches[-1]}")
-    return matches[-1]
 
 
 def load_metrics(path: str) -> list:
@@ -187,7 +175,6 @@ def plot_reward_curves(
     dataset: str = "games",
     series: list = None,
     out_path: str = None,
-    logs_root: str = LOGS_ROOT,
     metrics_path: str = None,
     results_root: str = "results/sidreasoner",
     figsize=(5.5, 2.8),
@@ -196,22 +183,15 @@ def plot_reward_curves(
     """画一张"reward 统计 vs RL step"的多曲线图, 返回保存路径。
 
     Args:
-        dataset: games / office / industrial(决定实验名里的 Category)。
-        series: 折线配置(默认 DEFAULT_SERIES), 元素含 label / exp / key,
-            可选 color / ls / marker / metrics(直接指定 JSONL 路径)。
+        dataset: games / office / industrial，用于图表标题和默认输出目录。
+        series: 折线配置(默认 DEFAULT_SERIES)，每条包含 label / metrics / key，
+            可选 color / ls / marker。
         out_path: 输出 png(默认 results/sidreasoner/<D>/figures/rewards.png)。
-        logs_root / metrics_path: JSONL 所在目录 / 显式单文件(覆盖 exp 解析)。
+        metrics_path: 所有曲线统一读取的 JSONL 路径。输入文件的相对路径以仓库根为基准。
         figsize / xtick_every: 图尺寸与横轴刻度间隔。
     """
     cfg = load_config("sidreasoner")
     category = cfg["data"]["categories"][dataset]
-    paths = artifact_paths(cfg, dataset) if results_root == "results/sidreasoner" else None
-    if paths and logs_root == LOGS_ROOT and metrics_path is None and series is None:
-        if paths["metrics_path"].is_file():
-            metrics_path = paths["metrics_path"]
-            series = EXPERIMENT_SERIES
-        else:
-            paths = None  # 旧日志生成的图仍写入原图表目录
     series = [dict(s) for s in (series if series is not None else DEFAULT_SERIES)]
 
     setup_style()
@@ -220,11 +200,9 @@ def plot_reward_curves(
     all_steps = []
     plotted = 0
     for s in series:
-        path = s.get("metrics") or metrics_path or resolve_metrics_path(
-            category, s["exp"], logs_root
-        )
-        if not path or not os.path.exists(path):
-            print(f"[warn] 找不到指标文件(exp={s.get('exp')}): {path}, 跳过该折线")
+        path = REPO_ROOT / (metrics_path or s["metrics"])
+        if not path.is_file():
+            print(f"[warn] {s['label']} 的 JSONL 不存在: {path}, 跳过该折线")
             continue
         pts = series_points(load_metrics(path), s["key"])
         if not pts:
@@ -242,7 +220,7 @@ def plot_reward_curves(
 
     if plotted == 0:
         plt.close(fig)
-        raise SystemExit("没有任何折线有数据, 不出图(先跑 rl-bleu/rl-ngram 训练)")
+        raise SystemExit("没有可绘制的数据，请检查 DEFAULT_SERIES 的 metrics、key 或 --metrics 路径")
 
     if all_steps:
         lo = (min(all_steps) // 100) * 100
@@ -263,9 +241,10 @@ def plot_reward_curves(
     if out_path is None:
         from src.eval.result_routing import DATASET_DIRS
 
+        paths = artifact_paths(cfg, dataset) if results_root == "results/sidreasoner" else None
         out_dir = paths["figures_dir"] if paths else os.path.join(results_root, DATASET_DIRS[category], "figures")
         out_path = os.path.join(out_dir, "rewards.png")
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=SAVE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"[saved] {out_path}")
@@ -277,15 +256,13 @@ def main():
     ap.add_argument("--dataset", default=os.environ.get("DATASET", "games"),
                     choices=("games", "office", "industrial"))
     ap.add_argument("--metrics", default=None,
-                    help="显式指定 JSONL(覆盖所有系列的 exp 解析)")
+                    help="让所有曲线读取同一个 JSONL，相对路径以仓库根为基准")
     ap.add_argument("--out", default=None, help="输出 png 路径")
-    ap.add_argument("--logs-root", default=LOGS_ROOT, help="指标 JSONL 所在目录")
     args = ap.parse_args()
 
     plot_reward_curves(
         dataset=args.dataset,
         out_path=args.out,
-        logs_root=args.logs_root,
         metrics_path=args.metrics,
     )
 

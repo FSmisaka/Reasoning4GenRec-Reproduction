@@ -218,12 +218,12 @@ JSONL 逐 step 含:
 | `critic/total_rewards/{mean,max,min}` | 总 reward(= verl 的 critic/rewards) |
 | `lambda` / `success_rate` / `td_mean` / `valid_neighbors_mean` / ... | 塑形与诊断量 |
 
-reward 组成曲线(样式与 `sidreasoner_rl_curves.py` 一致, 展示哪些曲线改
-`src/eval/sidreasoner_reward_curves.py` 的 `DEFAULT_SERIES`):
+在 [`DEFAULT_SERIES`](../src/eval/sidreasoner_reward_curves.py) 中配置每条 reward 曲线的 `label`、
+`key` 和 `metrics`。`metrics` 填 JSONL 相对于仓库根目录的路径。临时用 `--metrics` 可以让所有曲线读取同一份日志。
 
 ```bash
-make games-sidreasoner-reward-curves        # -> results/sidreasoner/Games/figures/rewards.png
-make games-sidreasoner-reward-curves ARGS="--metrics logs/<实验名>_interdiv_metrics.jsonl"
+make games-sidreasoner-reward-curves
+make games-sidreasoner-reward-curves ARGS="--metrics logs/Video_Games/rolloutbeam_niche/interdiv_metrics.jsonl"
 ```
 
 字段:原始 reward 均值、增广 reward 均值、推荐成功率、全部/成功 rollout 的

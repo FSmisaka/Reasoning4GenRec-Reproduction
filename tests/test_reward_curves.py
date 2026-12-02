@@ -1,7 +1,6 @@
 """Stage 3 reward 组成曲线单测(src/eval/sidreasoner_reward_curves.py)。
 
-伪造 logs/ 下的 interdiv JSONL(新键 + 旧字段两套), 打通文件解析、
-别名回退、通配定位与出图全流程。需 matplotlib。
+用临时 JSONL 验证相对路径、字段别名和出图。需 matplotlib。
 """
 
 import json
@@ -13,12 +12,12 @@ import pytest
 R4GR_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R4GR_ROOT))
 
+from src.eval import sidreasoner_reward_curves as curves  # noqa: E402
 from src.eval.sidreasoner_reward_curves import (  # noqa: E402
     KEY_ALIASES,
     SUPPORTED_KEYS,
     load_metrics,
     plot_reward_curves,
-    resolve_metrics_path,
     series_points,
 )
 
@@ -32,7 +31,7 @@ def _write_jsonl(path, rows):
 
 @pytest.fixture()
 def fake_logs(tmp_path):
-    """伪造两个实验的指标 JSONL: _ngram 用新键, _bleu 只用旧字段。"""
+    """伪造两个日志，分别使用新键和旧字段。"""
     logs = tmp_path / "logs"
 
     def row(step, mean, mx, mn, new_keys):
@@ -58,21 +57,14 @@ def fake_logs(tmp_path):
         return rec
 
     _write_jsonl(
-        logs / "Video_Games_stage3_rl_Qwen3-1.7B_steprule_ngram_interdiv_metrics.jsonl",
+        logs / "runs/ngram.jsonl",
         [row(s, 0.1 + 0.01 * s, 1.1, 0.0, True) for s in (1, 2, 3, 4, 5)],
     )
-    # 旧字段文件 + 带 _own SID 后缀的文件(验证通配)
     _write_jsonl(
-        logs / "Video_Games_stage3_rl_Qwen3-1.7B_bleu_interdiv_metrics.jsonl",
+        logs / "bleu.jsonl",
         [row(s, 0.2 + 0.01 * s, 1.1, 0.0, False) for s in (1, 2, 3)],
     )
     return logs
-
-
-def test_resolve_metrics_path_suffix_and_own(fake_logs):
-    got = resolve_metrics_path("Video_Games", "_steprule_ngram", str(fake_logs))
-    assert got and got.endswith("Qwen3-1.7B_steprule_ngram_interdiv_metrics.jsonl")
-    assert resolve_metrics_path("Video_Games", "_nope", str(fake_logs)) is None
 
 
 def test_load_metrics_sorts_and_skips_bad_lines(fake_logs):
@@ -83,23 +75,23 @@ def test_load_metrics_sorts_and_skips_bad_lines(fake_logs):
 
 
 def test_series_points_new_keys_and_legacy_alias(fake_logs):
-    ngram = load_metrics(str(
-        fake_logs / "Video_Games_stage3_rl_Qwen3-1.7B_steprule_ngram_interdiv_metrics.jsonl"
-    ))
+    ngram = load_metrics(fake_logs / "runs/ngram.jsonl")
     pts = series_points(ngram, "critic/correctness_rewards/max")
     assert [v for _, v in pts] == [1.1] * 5
     # 旧字段文件: mean 经别名回退可得, max 无别名 -> 空序列
-    bleu = load_metrics(str(
-        fake_logs / "Video_Games_stage3_rl_Qwen3-1.7B_bleu_interdiv_metrics.jsonl"
-    ))
+    bleu = load_metrics(fake_logs / "bleu.jsonl")
     assert len(series_points(bleu, "critic/correctness_rewards/mean")) == 3
     assert series_points(bleu, "critic/correctness_rewards/max") == []
     with pytest.raises(ValueError):
         series_points(bleu, "bogus/key")
 
 
-def test_supported_keys_complete():
-    assert len(SUPPORTED_KEYS) == 9
+def test_reward_component_keys_are_supported():
+    assert {
+        f"critic/{component}_rewards/{statistic}"
+        for component in ("correctness", "diversity", "total")
+        for statistic in ("mean", "max", "min")
+    } <= set(SUPPORTED_KEYS)
     assert set(KEY_ALIASES) == {
         "critic/correctness_rewards/mean",
         "critic/diversity_rewards/mean",
@@ -107,29 +99,35 @@ def test_supported_keys_complete():
     }
 
 
-def test_plot_reward_curves_end_to_end(fake_logs, tmp_path, monkeypatch):
-    monkeypatch.setenv("DATASET", "games")
-    out = tmp_path / "rewards.png"
+@pytest.mark.parametrize("override", [None, "logs/bleu.jsonl"])
+def test_plot_reads_explicit_paths(fake_logs, tmp_path, monkeypatch, capsys, override):
     series = [
-        {"label": "Correctness (n-gram)", "exp": "_steprule_ngram",
+        {"label": "Correctness (n-gram)", "metrics": "logs/runs/ngram.jsonl",
          "key": "critic/correctness_rewards/mean"},
-        {"label": "Diversity (n-gram)", "exp": "_steprule_ngram",
-         "key": "critic/diversity_rewards/mean"},
-        {"label": "Total (n-gram)", "exp": "_steprule_ngram",
-         "key": "critic/total_rewards/mean"},
-        # 旧字段 JSONL: 走别名回退
-        {"label": "Correctness (BLEU, legacy)", "exp": "_bleu",
+        {"label": "Correctness (BLEU, legacy)", "metrics": "logs/bleu.jsonl",
          "key": "critic/correctness_rewards/mean"},
     ]
-    got = plot_reward_curves(series=series, out_path=str(out),
-                             logs_root=str(fake_logs))
-    assert got == str(out) and out.exists() and out.stat().st_size > 0
+    monkeypatch.setattr(curves, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(curves, "DEFAULT_SERIES", series)
+    monkeypatch.chdir(fake_logs)
+    configured = fake_logs / "current-experiment.jsonl"
+    _write_jsonl(configured, [{"step": 900, "base_reward_mean": 0.5}])
+    output_dir = tmp_path / "figures"
+    monkeypatch.setattr(curves, "artifact_paths",
+                        lambda *_: {"metrics_path": configured, "figures_dir": output_dir})
+
+    got = plot_reward_curves(metrics_path=override)
+
+    out = output_dir / "rewards.png"
+    assert got == str(out) and out.stat().st_size > 0
+    drawn = capsys.readouterr().out
+    assert drawn.count("[bleu.jsonl] ") == (2 if override else 1)
+    assert ("[ngram.jsonl] " in drawn) == (override is None)
+    assert "current-experiment.jsonl" not in drawn
 
 
-def test_plot_reward_curves_no_data_raises(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATASET", "games")
+def test_plot_reward_curves_no_data_raises(tmp_path):
     with pytest.raises(SystemExit):
-        plot_reward_curves(series=[{"label": "x", "exp": "_none",
+        plot_reward_curves(series=[{"label": "x", "metrics": tmp_path / "missing.jsonl",
                                     "key": "critic/total_rewards/mean"}],
-                           out_path=str(tmp_path / "none.png"),
-                           logs_root=str(tmp_path))
+                           out_path=str(tmp_path / "none.png"))
