@@ -90,6 +90,11 @@ def test_prompt_template_placeholders():
         assert p in judge.template
 
 
+def test_prompt_output_instructions_do_not_supply_a_valid_score_vector():
+    output = LLMJudge().template.split("## Output", 1)[1].split("## Input", 1)[0]
+    assert parse_scores(output) is None
+
+
 def test_history_lookup_from_csv(tmp_path):
     df = pd.DataFrame(
         [
