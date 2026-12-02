@@ -527,7 +527,7 @@ def analyze(batches, meta, score, reward, case_seed):
     }
 
 
-def main(argv=None, cfg=None):
+def main(argv=None, cfg=None, *, select_batches=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path)
     parser.add_argument(
@@ -557,20 +557,27 @@ def main(argv=None, cfg=None):
     suffix = sid_suffix(cfg["data"])
     cache = args.cache or default_cache_path(cfg, category)
     reward = args.diversity
+    sample_suffix = "_mini" if select_batches is not None else ""
     out = args.out or Path("results/reward_probe") / (
-        f"{category}{suffix}_stage2_test_{args.correctness}_{reward}.json"
+        f"{category}{suffix}_stage2_test_{args.correctness}_{reward}{sample_suffix}.json"
     )
     if (args.out is not None or reward != "ngram") and cache.resolve() == out.resolve():
         parser.error("--out 需要使用与 rollout 缓存不同的路径。")
     overrides = _probe_reward_overrides(args)
     with cache.open(encoding="utf-8") as handle, ExitStack() as stack:
-        meta = json.loads(handle.readline())["meta"]
+        generation = json.loads(handle.readline())["meta"]
         if (
-            meta["cache_version"] != CACHE_VERSION
-            or meta["category"] != category
-            or meta["sid_suffix"] != suffix
+            generation["cache_version"] != CACHE_VERSION
+            or generation["category"] != category
+            or generation["sid_suffix"] != suffix
         ):
             raise ValueError("缓存的版本、数据集或 SID 设置与当前探针不匹配。")
+        batches = (json.loads(line) for line in handle)
+        meta = generation
+        sampling = None
+        if select_batches is not None:
+            batches, sampling = select_batches(batches, generation)
+            meta = {**generation, "n_queries": sampling["n_queries"]}
         if (
             reward == "llmjudge"
             and os.environ.get("JUDGE_AUTOSTART") == "1"
@@ -593,11 +600,12 @@ def main(argv=None, cfg=None):
             out = out.with_stem(f"{out.stem}_n{settings['diversity']['ngram_n']}")
             if cache.resolve() == out.resolve():
                 parser.error("--out 需要使用与 rollout 缓存不同的路径。")
-        report = analyze((json.loads(line) for line in handle), meta, score, reward, args.case_seed)
+        report = analyze(batches, meta, score, reward, args.case_seed)
     with atomic_output(out) as handle:
         json.dump({
             "meta": {
-                "cache": str(cache), "generation": meta, "reward": reward,
+                "cache": str(cache), "generation": generation, "reward": reward,
+                **({"sampling": sampling} if sampling is not None else {}),
                 "diversity": args.diversity,
                 "correctness": args.correctness, "settings": settings,
                 "shaping_step": args.shaping_step, "case_seed": args.case_seed,

@@ -69,6 +69,7 @@ endif
 	games-sidreasoner-user-embed office-sidreasoner-user-embed industrial-sidreasoner-user-embed \
 	games-sidreasoner-rollout-cache office-sidreasoner-rollout-cache industrial-sidreasoner-rollout-cache \
 	games-sidreasoner-reward-probe office-sidreasoner-reward-probe industrial-sidreasoner-reward-probe \
+	games-sidreasoner-reward-probe-mini office-sidreasoner-reward-probe-mini industrial-sidreasoner-reward-probe-mini \
 	games-sidreasoner-reward-curves office-sidreasoner-reward-curves industrial-sidreasoner-reward-curves \
 	sidreasoner-organize \
 	games-rqvae office-rqvae industrial-rqvae \
@@ -321,14 +322,16 @@ $(1)-sidreasoner-rollout-cache:
 
 $(1)-sidreasoner-reward-probe:
 	DATASET=$(1) JUDGE_AUTOSTART="$$$${JUDGE_AUTOSTART:-1}" $(PY) -m src.eval.sidreasoner_reward_probe $$$${ARGS:-}
+
+$(1)-sidreasoner-reward-probe-mini:
+	DATASET=$(1) JUDGE_AUTOSTART="$$$${JUDGE_AUTOSTART:-1}" $(PY) -m src.eval.sidreasoner_reward_mini_probe $$$${ARGS:-}
 endef
 $(eval $(call SIDREASONER_REWARD_PROBE_TARGET,games))
 $(eval $(call SIDREASONER_REWARD_PROBE_TARGET,office))
 $(eval $(call SIDREASONER_REWARD_PROBE_TARGET,industrial))
 
-# Stage 3 reward 组成曲线(正确性/多样性/总 reward; 数据来自 rl-bleu/rl-ngram
-# 训练日志 logs/<C>_..._interdiv_metrics.jsonl, 需 pip install matplotlib;
-# ARGS 传参如 ARGS="--metrics logs/xxx_interdiv_metrics.jsonl")
+# Stage 3 reward 曲线。为 DEFAULT_SERIES 中每条曲线填写 JSONL 的仓库相对路径。
+# 可用 ARGS="--metrics logs/xxx_interdiv_metrics.jsonl" 临时指定同一个 JSONL。
 define SIDREASONER_REWARD_CURVES_TARGET
 $(1)-sidreasoner-reward-curves:
 	DATASET=$(1) $(PY) -m src.eval.sidreasoner_reward_curves $$$${ARGS:-}

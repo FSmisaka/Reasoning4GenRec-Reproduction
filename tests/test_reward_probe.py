@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from src.data.sidreasoner_niche_preprocess import build_popularity
+from src.eval.sidreasoner_reward_mini_probe import main as mini_main
 from src.eval.sidreasoner_reward_probe import analyze, configure_reward, main
 from src.eval.sidreasoner_rollout_cache import CACHE_VERSION, generate_batch
 from src.reward.sid_rewards.base import BEAM_SEP, extract_sid_tokens
@@ -224,6 +225,53 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     assert cli["judge_model"] == "env-name"
     assert cli["judge_concurrency"] == 8
     assert len(events) == 2
+
+
+def test_mini_probe_scores_sampled_queries_in_full_size_batches(tmp_path, monkeypatch):
+    from src.reward.interdiv.llmjudge import LLMJudge, SCORE_KEYS
+
+    monkeypatch.setenv("DATASET", "games")
+    monkeypatch.setenv("SID_SET", "official")
+    monkeypatch.setenv("JUDGE_AUTOSTART", "0")
+    monkeypatch.chdir(tmp_path)
+    total, batch_size = 43, 3
+    embeddings = tmp_path / "users.npz"
+    np.savez(
+        embeddings, split=["test"] * total, index=np.arange(total),
+        embeddings=np.eye(total), history_items=np.arange(total).reshape(total, 1),
+        meta=json.dumps({"category": "Video_Games"}),
+    )
+    cache = tmp_path / "cache.jsonl"
+    meta = {
+        "cache_version": CACHE_VERSION, "category": "Video_Games", "sid_suffix": "",
+        "model": "unused", "rollout_n": 2, "sid_length": 3,
+        "n_queries": total, "batch_size": batch_size,
+    }
+    queries = [query(i, [(SHARED, GT, [GT])] * 2) for i in range(total)]
+    with cache.open("w") as handle:
+        handle.write(json.dumps({"meta": meta}) + "\n")
+        for start in range(0, total, batch_size):
+            handle.write(json.dumps({"queries": queries[start:start + batch_size]}) + "\n")
+    cfg = {"data": {"categories": {"games": "Video_Games"}}, "rl": {
+        "inter_query_diversity": {"user_embedding_path": str(embeddings)},
+    }}
+
+    def judge_pairs(self, pairs):
+        self.last_parsed = [True] * len(pairs)
+        return [dict.fromkeys(SCORE_KEYS, 4) for _ in pairs]
+
+    monkeypatch.setattr(LLMJudge, "judge_pairs", judge_pairs)
+    args = ["--cache", str(cache), "--diversity", "llmjudge", "--correctness", "rollout-beam"]
+    out = mini_main(args, cfg)
+    report = json.loads(out.read_text())
+    assert out.stem.endswith("_llmjudge_mini")
+    assert report["meta"]["generation"]["n_queries"] == total
+    assert report["meta"]["sampling"] == {"seed": 0, "n_queries": 4}
+    assert report["summary"]["n_queries"] == 4
+    assert report["summary"]["n_rollouts"] == 8
+    specific = report["reward_specific"]
+    assert specific["score_distribution"]["submitted_pair_count"] == 12
+    assert {row["query"]["index"] for row in specific["neighbor_similarity"]["rollouts"]} == {2, 16, 24}
 
 
 def test_probe_replays_test_split_with_rollout_beam(tmp_path, monkeypatch):

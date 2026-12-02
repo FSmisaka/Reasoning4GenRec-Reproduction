@@ -89,15 +89,14 @@ make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_llmjudge
 make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_niche
 
 # 4) 思考模式评估 & 计算指标 & 画图
-make games-sidreasoner-think \
-    MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage3_rl_Qwen3-1.7B/global_step_100/actor_merged
+DATASET=games MODEL=checkpoints/RecRL_Reasoning/xxxx/actor_merged python3 -m src.eval.sidreasoner_eval_think --output xxxxx
 
 # 配置 rl.artifacts 后，批量评测该实验的合并 checkpoint（见下节）
 CUDA_VISIBLE_DEVICES=1 make tmux TARGET=games-sidreasoner-think-sweep SESSION=think-beam FROM=100 TO=1900
 
 make games-sidreasoner-metrics         # 自动取最新 think 结果, 可用 RESULT=xxx.json 指定
 make games-sidreasoner-curves          # 默认画全部: NDCG@5/10, HR@5/10
-make games-sidreasoner-reward-curves   # Stage 3 reward 组成曲线(正确性/多样性/总 reward)
+make games-sidreasoner-reward-curves   # 按 DEFAULT_SERIES 中填写的日志路径绘图
 .venv/bin/python -m src.analysis.sidreasoner_cot_lengths \
   results/sidreasoner/Games/think_rolloutbeam_ngram
 
@@ -203,11 +202,22 @@ make tmux TARGET=games-sidreasoner-think-sweep SESSION=eval-n1-batch-minmax
 
 每次启动都先在当前终端显示完整路径，输入 `y` 才保存本次配置快照并创建 tmux 会话。
 合并模型按 `merged_dir/global_step_N/actor_merged` 保存，评测 sweep 从该目录读取。
-`make games-sidreasoner-metrics` 和训练、reward 曲线命令默认使用当前实验的结果；对其评测 JSON 运行
+`make games-sidreasoner-metrics` 和 RL 指标曲线命令会读取当前实验的评测结果。对其评测 JSON 运行
 多样性分析时，输出写入 `diversity_dir`。各次任务使用独立快照，可通过已有的
 `CONFIG_SNAPSHOT_SIDREASONER=/path/to/snapshot.py` 选择之前的实验配置。
 在同一张多样性图中比较这些实验时，把绘图脚本中的 `subdir` 填为各自的多样性结果目录名。
 `experiment=None` 时，直接运行旧命令仍可使用原有路径。
+
+## Stage 3 Reward 曲线
+
+在 [`DEFAULT_SERIES`](src/eval/sidreasoner_reward_curves.py) 中为每条曲线填写 `metrics`（JSONL 相对于仓库根目录的路径）和 `key`（要画的字段）。多份日志可以画在同一张图上。
+
+```bash
+make games-sidreasoner-reward-curves
+make games-sidreasoner-reward-curves ARGS="--metrics logs/Video_Games/rolloutbeam_niche/interdiv_metrics.jsonl"
+```
+
+`--metrics` 临时让所有曲线读取同一份日志，字段仍取各自的 `key`。用 `--out` 指定图片路径。
 
 ## Stage 3 奖励变体
 
@@ -225,11 +235,13 @@ make games-sidreasoner-rl-beam-llmjudge  # 同上, TD = 1 - LLM-Judge 语义相�
 # 探针
 make games-sidreasoner-rollout-cache   # Stage 2 测试集每个 query 保存 16 条 rollout 和 beam
 make games-sidreasoner-reward-probe ARGS="--diversity ngram --correctness rollout-beam"
+make games-sidreasoner-reward-probe-mini ARGS="--diversity llmjudge --correctness rollout-beam"
 
 # 评估(目录名对应 think_rolloutbeam / think_rolloutbeam_div / think_bleu)
 make games-sidreasoner-think MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam/global_step_100/actor_merged
 ```
 
+- Mini probe 固定随机抽取缓存中约 1/10 的 query，保留各自的全部 rollout，按原批大小重组后重新找邻居。默认报告文件名带 `_mini`。
 - Rollout-Beam 系需要修改版 verl fork(rollout 侧 beam search 基建), 校验:
   `grep -n sid_beam_size ../SIDReasoner/verl/trainer/config/rollout/rollout.yaml`
   等三条 grep 有输出即就绪, 普通 Stage 3 不受影响。
