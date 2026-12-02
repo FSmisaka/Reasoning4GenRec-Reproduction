@@ -139,6 +139,8 @@ class LLMJudge:
         self.last_parsed = []
         # 最近一次 similarities 使用的逐维分数，含训练回退分。
         self.last_scores = []
+        # The probe can observe replies in input order, including failed parses.
+        self.response_observer = None
 
     async def _judge_async(self, pairs: list) -> list:
         from openai import AsyncOpenAI, DefaultAsyncHttpxClient
@@ -149,6 +151,7 @@ class LLMJudge:
             client_options["http_client"] = DefaultAsyncHttpxClient(trust_env=False)
         client = AsyncOpenAI(base_url=self.base_url, api_key="EMPTY", **client_options)
         sem = asyncio.Semaphore(self.concurrency)
+        observe = self.response_observer
 
         async def one(a: str, b: str):
             ha, ca = split_block(a)
@@ -168,18 +171,28 @@ class LLMJudge:
                     extra_body={"chat_template_kwargs": {"enable_thinking": False}},
                 )
             self.n_calls += 1
-            content = r.choices[0].message.content or ""
-            scores = parse_scores(content)
+            choice = r.choices[0]
+            raw = choice.message.content
+            metadata = None
+            if observe is not None:
+                metadata = (
+                    getattr(choice, "finish_reason", None),
+                    getattr(getattr(r, "usage", None), "completion_tokens", None),
+                )
+            scores = parse_scores(raw or "")
             if scores is None:
                 self.n_fallback += 1
-                return {k: 2 for k in SCORE_KEYS}, False, content
-            return scores, True, content
+                return {k: 2 for k in SCORE_KEYS}, False, raw, metadata
+            return scores, True, raw, metadata
 
         results = await asyncio.gather(*(one(a, b) for a, b in pairs))
         await client.close()
-        self.last_raw = [raw for _, _, raw in results]
-        self.last_parsed = [ok for _, ok, _ in results]
-        return [scores for scores, _, _ in results]
+        self.last_raw = [raw or "" for _, _, raw, _ in results]
+        self.last_parsed = [ok for _, ok, _, _ in results]
+        if observe is not None:
+            for pair, (_, parsed, raw, metadata) in zip(pairs, results, strict=True):
+                observe(pair, raw, parsed, *metadata)
+        return [scores for scores, _, _, _ in results]
 
     def judge_pairs(self, pairs: list) -> list:
         """逐对返回 {dim: 0..4}; 解析失败回退全 2(中性相似度 0.5)。"""

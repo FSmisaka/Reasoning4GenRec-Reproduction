@@ -1,6 +1,8 @@
 """Exercise Stage 2 cache replay with test split keys and real reward functions."""
 
+import asyncio
 import json
+import sys
 from collections import Counter
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -225,6 +227,83 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     assert cli["judge_model"] == "env-name"
     assert cli["judge_concurrency"] == 8
     assert len(events) == 2
+
+
+def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATASET", "games")
+    monkeypatch.setenv("SID_SET", "official")
+    monkeypatch.setenv("JUDGE_AUTOSTART", "0")
+    total, batch_size = 12, 6
+    embeddings = tmp_path / "users.npz"
+    np.savez(
+        embeddings, split=["test"] * total, index=np.arange(total),
+        embeddings=np.eye(total), history_items=np.arange(total).reshape(total, 1),
+        meta=json.dumps({"category": "Video_Games"}),
+    )
+    meta = {
+        "cache_version": CACHE_VERSION, "category": "Video_Games", "sid_suffix": "",
+        "model": "unused", "rollout_n": 2, "sid_length": 3,
+        "n_queries": total, "batch_size": batch_size,
+    }
+    cache = tmp_path / "cache.jsonl"
+    with cache.open("w") as handle:
+        handle.write(json.dumps({"meta": meta}) + "\n")
+        for start in range(0, total, batch_size):
+            queries = [query(i, [(SHARED, GT, [GT]), (RARE, GT, [GT])])
+                       for i in range(start, start + batch_size)]
+            handle.write(json.dumps({"queries": queries}) + "\n")
+    cfg = {"data": {"categories": {"games": "Video_Games"}}, "rl": {
+        "inter_query_diversity": {"user_embedding_path": str(embeddings)},
+    }}
+    expected = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=self)
+
+        async def create(self, *, messages, **kwargs):
+            index = len(expected)
+            parsed = index % 4 == 0
+            raw = f"Reply {index}\n" + (
+                '{"position": 4, "coverage": 4, "relation": 4, "profile": 4}'
+                if parsed else '{"position": 4, "coverage":'
+            )
+            reason = "stop" if parsed else "length"
+            tokens = None if index % 10 == 0 else (35 if parsed else 320)
+            prompt = messages[0]["content"]
+            sample = {"finish_reason": reason, "completion_tokens": tokens, "parsed": parsed}
+            for side in ("A", "B"):
+                history = prompt.split(f"<USER_HISTORY_{side}>\n", 1)[1].split("\n<", 1)[0]
+                cot = prompt.split(f"<COT_{side}>\n", 1)[1].split("\n<", 1)[0]
+                sample[side.lower()] = {"history": history, "cot": cot}
+            expected[raw] = sample
+            if parsed:
+                await asyncio.sleep(0)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=raw), finish_reason=reason)],
+                usage=None if tokens is None else SimpleNamespace(completion_tokens=tokens),
+            )
+
+        async def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=FakeClient, DefaultAsyncHttpxClient=SimpleNamespace,
+    ))
+    out = main([
+        "--cache", str(cache), "--diversity", "llmjudge", "--correctness", "rollout-beam",
+        "--out", str(tmp_path / "judge.json"),
+    ], cfg)
+    specific = json.loads(out.read_text())["reward_specific"]
+    distribution = specific["score_distribution"]
+    assert distribution["submitted_pair_count"] == 120
+    assert distribution["fallback_pair_count"] == 90
+    samples = specific["judge_response_samples"]
+    assert len(samples) == len({sample["raw_response"] for sample in samples}) == 100
+    assert {sample["finish_reason"] for sample in samples} == {"stop", "length"}
+    assert any(sample["completion_tokens"] is None for sample in samples)
+    for sample in samples:
+        assert sample == {"raw_response": sample["raw_response"], **expected[sample["raw_response"]]}
 
 
 def test_mini_probe_scores_sampled_queries_in_full_size_batches(tmp_path, monkeypatch):

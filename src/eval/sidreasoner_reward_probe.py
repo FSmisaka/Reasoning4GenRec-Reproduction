@@ -21,7 +21,7 @@ from src.data.sidreasoner_user_embed import default_embedding_path
 from src.eval.sidreasoner_rollout_cache import CACHE_VERSION, atomic_output, default_cache_path
 from src.reward.direct_recommendation_interdiv import _build_base_computer, build_diversity_addon
 from src.reward.interdiv.cot_utils import extract_cot, is_recommendation_success, is_usable_cot
-from src.reward.interdiv.llmjudge import SCORE_KEYS
+from src.reward.interdiv.llmjudge import SCORE_KEYS, split_block
 from src.reward.interdiv.shaping import normalize_td, resolve_td_norm
 from src.reward.sid_rewards.base import extract_sid_tokens
 from src.train.common import resolve_category
@@ -33,6 +33,37 @@ CORRECTNESS = {
     "rollout-beam-div": "onereason_div_rollout_beam",
 }
 CASE_LIMIT = 100
+JUDGE_RESPONSE_SAMPLE_LIMIT = 100
+
+
+class JudgeResponseSampler:
+    def __init__(self, seed):
+        self.rng = random.Random(seed)
+        self.seen = 0
+        self.samples = []
+
+    def add(self, pair, raw, parsed, finish_reason, completion_tokens):
+        self.seen += 1
+        slot = len(self.samples)
+        if slot == JUDGE_RESPONSE_SAMPLE_LIMIT:
+            slot = self.rng.randrange(self.seen)
+            if slot >= JUDGE_RESPONSE_SAMPLE_LIMIT:
+                return
+
+        history_a, cot_a = split_block(pair[0])
+        history_b, cot_b = split_block(pair[1])
+        sample = {
+            "a": {"history": history_a, "cot": cot_a},
+            "b": {"history": history_b, "cot": cot_b},
+            "raw_response": raw,
+            "finish_reason": finish_reason,
+            "completion_tokens": completion_tokens,
+            "parsed": parsed,
+        }
+        if slot == len(self.samples):
+            self.samples.append(sample)
+        else:
+            self.samples[slot] = sample
 
 
 def parse_overrides(values):
@@ -118,7 +149,7 @@ def normalize_custom_diversity(rows, results, mode, success_mode, sid_length):
     return prepared
 
 
-def configure_reward(cfg, category, meta, args, *, overrides=None):
+def configure_reward(cfg, category, meta, args, *, overrides=None, judge_responses=None):
     if overrides is None:
         overrides = _probe_reward_overrides(args)
     if overrides.get("combine", "add") != "add":
@@ -160,6 +191,8 @@ def configure_reward(cfg, category, meta, args, *, overrides=None):
         if args.diversity == "ngram":
             kwargs["ngram_n"] = args.ngram_n or int(kwargs.get("ngram_n", 1))
         addon = build_diversity_addon(kwargs)
+        if judge_responses is not None:
+            addon.scorer.response_observer = judge_responses.add
         settings["diversity"] = kwargs
 
     def score(rows):
@@ -557,6 +590,7 @@ def main(argv=None, cfg=None, *, select_batches=None):
     suffix = sid_suffix(cfg["data"])
     cache = args.cache or default_cache_path(cfg, category)
     reward = args.diversity
+    judge_responses = JudgeResponseSampler(args.case_seed) if reward == "llmjudge" else None
     sample_suffix = "_mini" if select_batches is not None else ""
     out = args.out or Path("results/reward_probe") / (
         f"{category}{suffix}_stage2_test_{args.correctness}_{reward}{sample_suffix}.json"
@@ -595,12 +629,16 @@ def main(argv=None, cfg=None, *, select_batches=None):
                     model_path=cfg.get("model", {}).get("base_model"),
                 ))
                 overrides.update(judge_base_url=base_url, judge_concurrency=concurrency)
-        score, settings = configure_reward(cfg, category, meta, args, overrides=overrides)
+        score, settings = configure_reward(
+            cfg, category, meta, args, overrides=overrides, judge_responses=judge_responses,
+        )
         if args.out is None and reward == "ngram":
             out = out.with_stem(f"{out.stem}_n{settings['diversity']['ngram_n']}")
             if cache.resolve() == out.resolve():
                 parser.error("--out 需要使用与 rollout 缓存不同的路径。")
         report = analyze(batches, meta, score, reward, args.case_seed)
+    if judge_responses is not None:
+        report["reward_specific"]["judge_response_samples"] = judge_responses.samples
     with atomic_output(out) as handle:
         json.dump({
             "meta": {
