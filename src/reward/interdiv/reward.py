@@ -14,6 +14,9 @@
    R' = R + lambda(t) * I * clip(gamma^T * d, 0, sigma),
    仅对 split == 'train' 的 batch 生效(验证集只算原始 reward)。
 
+Hash 跳过用户表征、邻居检索和 reference 抽样，直接对所有跨 query
+rollout 的哈希词频余弦相似度求均值，使用同一套奖励塑形。
+
 lambda(t) 使用进程内的训练 batch 计数。指标日志优先使用 verl 当前训练步，
 未传入训练步的直接调用使用进程内计数。
 """
@@ -27,6 +30,7 @@ import numpy as np
 
 from .bleu import DiverBleu
 from .cot_utils import extract_cot, is_usable_cot, recommendation_match
+from .hash_diversity import compute_hash_diversity
 from .llmjudge import HistoryLookup, LLMJudge, render_block
 from .neighbor import build_same_user_mask, topk_neighbors
 from .niche import NicheDiversityScorer
@@ -55,7 +59,7 @@ class InterQueryDiversityAddon:
 
     def __init__(
         self,
-        user_embedding_path: str,
+        user_embedding_path: str | None = None,
         top_k_neighbors: int = 8,
         same_user_jaccard: float = 0.8,
         bleu_div_len: int = 1000,
@@ -109,7 +113,8 @@ class InterQueryDiversityAddon:
             bleu_smoothing 选项); "ngram_jaccard" = 1 - n-gram 集合
             Jaccard(|G_n(a)∩G_n(b)| / |G_n(a)∪G_n(b)|); "llmjudge" =
             LLM-as-a-Judge 语义相似度(见 llmjudge.py, 需先起 vLLM 服务,
-            judge 可见双方用户历史)。
+            judge 可见双方用户历史); "hash" = 1 减跨 query 全量 rollout
+            的哈希词频向量平均余弦相似度。
         ngram_n: ngram_jaccard 的 n(默认 1)。
         judge_base_url / judge_model / judge_concurrency: llmjudge 的
             OpenAI 兼容服务地址 / served model 名 / 并发上限。
@@ -125,11 +130,20 @@ class InterQueryDiversityAddon:
         combine: 正确性 x 多样性合并方式("add" 加法塑形 / "mul" 乘法:
             R' = R * (1 + intrinsic))。
         """
-        self.store = UserEmbeddingStore(user_embedding_path)
+        self.similarity = str(similarity)
+        if self.similarity != "hash" and not user_embedding_path:
+            raise ValueError(
+                "enable_inter_query_diversity=True 需要 user_embedding_path"
+                "(先运行 make <dataset>-sidreasoner-user-embed 生成离线缓存)。"
+            )
+        self.store = (
+            None if self.similarity == "hash" else UserEmbeddingStore(user_embedding_path)
+        )
         self.top_k = int(top_k_neighbors)
         self.same_user_jaccard = float(same_user_jaccard)
-        self.similarity = str(similarity)
-        if self.similarity == "bleu":
+        if self.similarity == "hash":
+            self.scorer = None
+        elif self.similarity == "bleu":
             self.scorer = DiverBleu(
                 div_len=int(bleu_div_len), smoothing=bleu_smoothing
             )
@@ -167,7 +181,7 @@ class InterQueryDiversityAddon:
         else:
             raise ValueError(
                 f"未知 similarity: {similarity!r}"
-                "(bleu | ngram_jaccard | llmjudge | niche)"
+                "(bleu | ngram_jaccard | llmjudge | niche | hash)"
             )
         self.success_mode = str(success_mode)
         if self.success_mode not in ("full", "prefix", "none"):
@@ -201,10 +215,13 @@ class InterQueryDiversityAddon:
         self.rng = random.Random(seed)
 
         if metrics_path is None:
-            metrics_path = os.path.join(
-                os.path.dirname(os.path.abspath(user_embedding_path)),
-                "interdiv_metrics.jsonl",
-            )
+            if self.similarity == "hash":
+                metrics_path = os.path.join("logs", "hash_interdiv_metrics.jsonl")
+            else:
+                metrics_path = os.path.join(
+                    os.path.dirname(os.path.abspath(user_embedding_path)),
+                    "interdiv_metrics.jsonl",
+                )
         self.metrics_path = metrics_path
         self.require_trainer_step = require_trainer_step
         self._train_steps = 0
@@ -295,7 +312,7 @@ class InterQueryDiversityAddon:
             if key is None:
                 raise ValueError(
                     f"第 {i} 条 rollout 的 extra_info 缺少 split/index, 无法对齐"
-                    " user embedding 缓存(parquet 需带 extra_info)。"
+                    " GRPO query 分组(parquet 需带 extra_info)。"
                 )
             groups.setdefault(key, []).append(i)
 
@@ -304,8 +321,12 @@ class InterQueryDiversityAddon:
         if probe:
             if len(splits) != 1:
                 raise ValueError("离线 probe 的单个 batch 必须来自同一个 split。")
-        elif splits != {"train"} or len(keys) < 2:
-            # 验证/测试 batch 或 query 数不足以构成邻居: 只回原始 reward
+        elif splits != {"train"}:
+            return results
+        elif len(keys) < 2:
+            if self.similarity == "hash":
+                for result in results:
+                    result["td"] = 1.0  # OneReason 无跨组对照时的原始分，跳过塑形
             return results
 
         if self.require_trainer_step and not probe and (
@@ -321,6 +342,100 @@ class InterQueryDiversityAddon:
         batch_step = (trainer_step or 0) if probe else self._train_steps
         lam = lambda_at(batch_step, self.lambda_init, self.lambda_final, self.decay_steps)
 
+        # ---- 逐 query: 匹配度 / 成功指示 / CoT ----
+        cots: dict = {}
+        for key in keys:
+            for r in groups[key]:
+                row = rows[r]
+                parsed, plen = recommendation_match(
+                    row["solution_str"], row["ground_truth"]
+                )
+                if self.success_mode == "none":
+                    ok = parsed
+                elif self.success_mode == "prefix":
+                    ok = parsed and plen >= 1
+                else:  # full
+                    ok = parsed and plen >= 3
+                results[r]["success"] = int(ok)
+                results[r]["prefix_len"] = int(plen)
+                cots[r] = extract_cot(row["solution_str"])
+                results[r]["cot_ok"] = int(is_usable_cot(cots[r]))
+
+        if self.similarity == "hash":
+            td_values, reference_counts = compute_hash_diversity(
+                [row["solution_str"] for row in rows], groups.values()
+            )
+            for result, count in zip(results, reference_counts, strict=True):
+                result["n_refs"] = int(count)
+            # Keep the existing CoT eligibility for shaping while recording
+            # the raw hash score for every rollout.
+            td_for_shaping = np.where(
+                [result["cot_ok"] for result in results], td_values, 0.0
+            )
+            neighbor_sim_mean = 0.0
+            valid_neighbors_mean = float(reference_counts.mean())
+        else:
+            td_values, neighbor_sim_mean, valid_neighbors_mean = self._neighbor_td(
+                rows, results, groups, cots, probe
+            )
+            td_for_shaping = td_values
+
+        train_rows = [r for key in keys for r in groups[key]]
+        # 保留原始 TD 供诊断，塑形使用归一化后的值。
+        td_used = normalize_td(
+            td_for_shaping, groups.values(),
+            [result["success"] and result["cot_ok"] for result in results], self.td_norm,
+        )
+
+        # ---- 塑形(只作用于本 batch 的 train 行) ----
+        base_arr = np.array([base_rewards[r] for r in train_rows], dtype=np.float64)
+        success_arr = np.array([results[r]["success"] for r in train_rows], dtype=bool)
+        td_arr = td_used[train_rows]
+        if self.gamma == 1.0:
+            token_counts = None
+        else:
+            token_counts = [
+                self._tokenizer_token_count(rows[r]["solution_str"]) for r in train_rows
+            ]
+        intrinsic, augmented = shape_rewards(
+            base_arr,
+            success_arr,
+            td_arr,
+            token_counts=token_counts,
+            gamma=self.gamma,
+            sigma=self.sigma,
+            lam=lam,
+            combine=self.combine,
+        )
+        for j, r in enumerate(train_rows):
+            results[r]["td"] = float(td_values[r])               # 原始 TD(诊断)
+            results[r]["td_used"] = float(td_arr[j])              # 塑形实际用值
+            results[r]["intrinsic"] = float(intrinsic[j])
+            results[r]["score"] = float(augmented[j])
+
+        if probe:
+            return results
+
+        self._train_steps += 1
+        self._log_metrics(
+            step=trainer_step if trainer_step is not None else batch_step,
+            lam=lam,
+            n_queries=len(keys),
+            n_rollouts=len(train_rows),
+            base_rewards=base_arr,
+            success_arr=success_arr,
+            td_arr=td_values[train_rows],
+            intrinsic=intrinsic,
+            augmented=augmented,
+            neighbor_sim_mean=neighbor_sim_mean,
+            valid_neighbors_mean=valid_neighbors_mean,
+            elapsed=time.time() - t_start,
+        )
+        return results
+
+    def _neighbor_td(self, rows, results, groups, cots, probe):
+        keys = list(groups)
+        n = len(rows)
         # ---- 用户表征与邻居检索(按去重后的 query) ----
         embeddings, histories, user_ids = self.store.lookup(keys)
         import torch
@@ -334,31 +449,6 @@ class InterQueryDiversityAddon:
             user_emb, self.top_k, exclude=exclude, device=self.device
         )
 
-        # ---- 逐 query: 匹配度 / 成功指示 / reference CoT ----
-        parsed_flags: dict = {}
-        prefix_lens: dict = {}
-        success_flags: dict = {}
-        cots: dict = {}
-        for key in keys:
-            for r in groups[key]:
-                row = rows[r]
-                parsed, plen = recommendation_match(
-                    row["solution_str"], row["ground_truth"]
-                )
-                parsed_flags[r] = parsed
-                prefix_lens[r] = plen
-                if self.success_mode == "none":
-                    ok = parsed
-                elif self.success_mode == "prefix":
-                    ok = parsed and plen >= 1
-                else:  # full
-                    ok = parsed and plen >= 3
-                results[r]["success"] = int(ok)
-                results[r]["prefix_len"] = int(plen)
-                success_flags[r] = ok
-                cots[r] = extract_cot(row["solution_str"])
-                results[r]["cot_ok"] = int(is_usable_cot(cots[r]))
-
         def _usable(r) -> bool:
             return results[r]["cot_ok"] == 1
 
@@ -369,9 +459,9 @@ class InterQueryDiversityAddon:
             reference_mode=prefix: 首层 code 匹配即可;
             reference_mode=none:   退回任一可解析 CoT(优先级 full > prefix > any)。
             """
-            full_pool = [r for r in row_ids if _usable(r) and prefix_lens[r] >= 3]
+            full_pool = [r for r in row_ids if _usable(r) and results[r]["prefix_len"] >= 3]
             prefix_pool = [
-                r for r in row_ids if _usable(r) and prefix_lens[r] >= 1
+                r for r in row_ids if _usable(r) and results[r]["prefix_len"] >= 1
             ]
             any_pool = [r for r in row_ids if _usable(r)]
             if self.reference_mode == "full":
@@ -454,7 +544,7 @@ class InterQueryDiversityAddon:
                 for r in groups[key]:
                     # 失败 rollout 的 intrinsic 恒为 0(I=0), d 用不到;
                     # 默认跳过它们的 c1/c2/c3(主要成本是 BGE 句向量)
-                    if self.niche_only_success and not success_flags[r]:
+                    if self.niche_only_success and not results[r]["success"]:
                         continue
                     cot = cots[r]
                     if not _usable(r):
@@ -522,60 +612,11 @@ class InterQueryDiversityAddon:
                         for detail, distance in zip(results[r]["references"], distances):
                             detail["td"] = float(distance)
 
-        train_rows = [r for key in keys for r in groups[key]]
-        # 保留原始 TD 供诊断，塑形使用归一化后的值。
-        td_used = normalize_td(
-            td_values, groups.values(),
-            [result["success"] and result["cot_ok"] for result in results], self.td_norm,
+        neighbor_sim_mean = float(np.nanmean(sims_finite)) if sims_finite.size else 0.0
+        valid_neighbors_mean = (
+            float(np.mean(valid_neighbor_counts)) if valid_neighbor_counts else 0.0
         )
-
-        # ---- 塑形(只作用于本 batch 的 train 行) ----
-        base_arr = np.array([base_rewards[r] for r in train_rows], dtype=np.float64)
-        success_arr = np.array([success_flags[r] for r in train_rows], dtype=bool)
-        td_arr = td_used[train_rows]
-        if self.gamma == 1.0:
-            token_counts = None
-        else:
-            token_counts = [
-                self._tokenizer_token_count(rows[r]["solution_str"]) for r in train_rows
-            ]
-        intrinsic, augmented = shape_rewards(
-            base_arr,
-            success_arr,
-            td_arr,
-            token_counts=token_counts,
-            gamma=self.gamma,
-            sigma=self.sigma,
-            lam=lam,
-            combine=self.combine,
-        )
-        for j, r in enumerate(train_rows):
-            results[r]["td"] = float(td_values[r])               # 原始 TD(诊断)
-            results[r]["td_used"] = float(td_arr[j])              # 塑形实际用值
-            results[r]["intrinsic"] = float(intrinsic[j])
-            results[r]["score"] = float(augmented[j])
-
-        if probe:
-            return results
-
-        self._train_steps += 1
-        self._log_metrics(
-            step=trainer_step if trainer_step is not None else batch_step,
-            lam=lam,
-            n_queries=len(keys),
-            n_rollouts=len(train_rows),
-            base_rewards=base_arr,
-            success_arr=success_arr,
-            td_arr=td_values[train_rows],
-            intrinsic=intrinsic,
-            augmented=augmented,
-            neighbor_sim_mean=float(np.nanmean(sims_finite)) if sims_finite.size else 0.0,
-            valid_neighbors_mean=float(np.mean(valid_neighbor_counts))
-            if valid_neighbor_counts
-            else 0.0,
-            elapsed=time.time() - t_start,
-        )
-        return results
+        return td_values, neighbor_sim_mean, valid_neighbors_mean
 
     # ------------------------------------------------------------------ #
 

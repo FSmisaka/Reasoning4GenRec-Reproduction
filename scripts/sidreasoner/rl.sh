@@ -196,21 +196,23 @@ print(enc, path, iqd.get("top_k_neighbors", 8), iqd.get("same_user_jaccard", 0.8
       ("true" if iqd.get("niche_only_success", True) else "false"))
 EOF
 )
-  # 多样性度量: INTER_DIV_METRIC(bleu|ngram|llmjudge) 覆盖 config 的 similarity
+  # INTER_DIV_METRIC 覆盖 config 的 similarity。
   case "${INTER_DIV_METRIC:-}" in
     "")                      ;;
     bleu)                    IQD_SIM="bleu" ;;
     ngram|ngram_jaccard)     IQD_SIM="ngram_jaccard" ;;
     llmjudge|llm_judge)      IQD_SIM="llmjudge" ;;
     niche)                   IQD_SIM="niche" ;;
-    *) echo "错误: 未知 INTER_DIV_METRIC='${INTER_DIV_METRIC}' (可选 bleu | ngram | llmjudge | niche)" >&2; exit 1 ;;
+    hash)                    IQD_SIM="hash" ;;
+    *) echo "错误: 未知 INTER_DIV_METRIC='${INTER_DIV_METRIC}' (可选 bleu | ngram | llmjudge | niche | hash)" >&2; exit 1 ;;
   esac
   case "${IQD_SIM}" in
     bleu)          IQD_METRIC_SUFFIX="bleu" ;;
     ngram_jaccard) IQD_METRIC_SUFFIX="ngram" ;;
     llmjudge)      IQD_METRIC_SUFFIX="llmjudge" ;;
     niche)         IQD_METRIC_SUFFIX="niche" ;;
-    *) echo "错误: 未知 similarity='${IQD_SIM}' (可选 bleu | ngram_jaccard | llmjudge | niche)" >&2; exit 1 ;;
+    hash)          IQD_METRIC_SUFFIX="hash" ;;
+    *) echo "错误: 未知 similarity='${IQD_SIM}' (可选 bleu | ngram_jaccard | llmjudge | niche | hash)" >&2; exit 1 ;;
   esac
   # llmjudge 服务参数可被 JUDGE_URL / JUDGE_MODEL / JUDGE_CONCURRENCY 覆盖
   [[ -n "${JUDGE_URL:-}" ]] && IQD_JURL="${JUDGE_URL}"
@@ -272,7 +274,7 @@ EOF
     rollout_beam_div) IQD_CORR="rolloutbeam_div" ;;
     *)                IQD_CORR="steprule" ;;
   esac
-  if [[ ! -f "${IQD_PATH}" ]]; then
+  if [[ "${IQD_SIM}" != "hash" && ! -f "${IQD_PATH}" ]]; then
     echo "错误: 未找到 User Embedding 缓存 ${IQD_PATH}。" >&2
     echo "      先运行: DATASET=${DATASET} make ${DATASET}-sidreasoner-user-embed" >&2
     echo "      (或修改 config/sidreasoner.py 的 rl.inter_query_diversity.user_embedding_path)" >&2
@@ -307,7 +309,9 @@ EOF
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.enable_inter_query_diversity=true"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.require_trainer_step=true"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.correctness_reward_type=${BASE_REWARD_TYPE}"
-  INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.user_embedding_path=$(pwd)/${IQD_PATH}"
+  if [[ "${IQD_SIM}" != "hash" ]]; then
+    INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.user_embedding_path=$(pwd)/${IQD_PATH}"
+  fi
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.top_k_neighbors=${IQD_K}"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.same_user_jaccard=${IQD_JAC}"
   INTERDIV_FLAGS="${INTERDIV_FLAGS} +custom_reward_function.reward_kwargs.lambda_init=${IQD_LI}"

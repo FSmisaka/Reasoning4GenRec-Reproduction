@@ -96,6 +96,10 @@ def test_result_dir_six_kinds():
     # niche(小众物品)多样性变体 -> think_rolloutbeam_niche
     niche = ".../Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche/global_step_1/actor_merged"
     assert result_dir("Video_Games", "think", model=niche) == "think_rolloutbeam_niche"
+    hash_model = ".../Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_hash/global_step_100/actor_merged"
+    assert build_result_path("Video_Games", "think", hash_model) == (
+        "results/sidreasoner/Games/think_rolloutbeam_hash/step_100.json"
+    )
 
 
 def test_result_dir_sft_variants():

@@ -21,6 +21,7 @@ results/sidreasoner/ 下的产物统一组织为::
     think_rolloutbeam_bleu  Rollout-Beam x BLEU 多样性思考模式
     think_rolloutbeam_ngram Rollout-Beam x n-gram 多样性思考模式
     think_*_llmjudge        Rollout-Beam x LLM-Judge 多样性思考模式
+    think_rolloutbeam_hash Rollout-Beam x Hash 多样性思考模式
     think_steprule_temp     原始 SIDReasoner 思考模式 + 采样温度(temperature > 0)
 
     泛化规则(按需自动创建, 不在固定清单内):
@@ -87,7 +88,7 @@ def variant_of_model(model) -> str:
     <C>_stage3_rl_Qwen3-1.7B[_own][_<corr>][_<div>]) ->
     "<corr>" / "<div>" / "<corr>_<div>":
       corr = steprule(默认, 无后缀) | rolloutbeam | rolloutbeam_div
-      div  = bleu | ngram | llmjudge
+      div  = bleu | ngram | llmjudge | niche | hash
     例: ..._steprule_bleu -> "steprule_bleu"(think 目录
     think_steprule_bleu/, 多样性分析镜像 results/diversity/.../think_steprule_bleu/)。
     旧后缀 _bleu / _ngram(不带 corr)仍按 "bleu" / "ngram" 识别。
@@ -108,6 +109,7 @@ def variant_of_model(model) -> str:
         else "ngram" if "_ngram" in path
         else "bleu" if "_bleu" in path
         else "niche" if "_niche" in path
+        else "hash" if "_hash" in path
         else None
     )
     variant = "_".join(x for x in (corr, div) if x)

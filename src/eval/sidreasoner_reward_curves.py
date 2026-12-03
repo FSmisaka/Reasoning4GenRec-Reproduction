@@ -74,6 +74,12 @@ DEFAULT_SERIES = [
      "key": "niche/c3_mean", "color": C_GRAY, "ls": "-", "marker": None},
 ]
 
+REWARD_COMPONENT_SERIES = [
+    {"label": "Correctness", "key": "critic/correctness_rewards/mean", "color": C_BLUE},
+    {"label": "Diversity", "key": "critic/diversity_rewards/mean", "color": C_RED},
+    {"label": "Total", "key": "critic/total_rewards/mean", "color": C_GRAY},
+]
+
 '''
 DEFAULT_SERIES = [
     {"label": "Correctness (Beam x n-gram)",
@@ -257,11 +263,16 @@ def main():
                     choices=("games", "office", "industrial"))
     ap.add_argument("--metrics", default=None,
                     help="让所有曲线读取同一个 JSONL，相对路径以仓库根为基准")
+    ap.add_argument("--components", action="store_true",
+                    help="用 --metrics 中的正确性、多样性和总 reward 均值画图")
     ap.add_argument("--out", default=None, help="输出 png 路径")
     args = ap.parse_args()
+    if args.components and not args.metrics:
+        ap.error("--components 需要 --metrics")
 
     plot_reward_curves(
         dataset=args.dataset,
+        series=REWARD_COMPONENT_SERIES if args.components else None,
         out_path=args.out,
         metrics_path=args.metrics,
     )

@@ -65,6 +65,7 @@ endif
 	games-sidreasoner-rl-beam-ngram office-sidreasoner-rl-beam-ngram industrial-sidreasoner-rl-beam-ngram \
 	games-sidreasoner-rl-beam-llmjudge office-sidreasoner-rl-beam-llmjudge industrial-sidreasoner-rl-beam-llmjudge \
 	games-sidreasoner-rl-beam-niche office-sidreasoner-rl-beam-niche industrial-sidreasoner-rl-beam-niche \
+	games-sidreasoner-rl-beam-hash office-sidreasoner-rl-beam-hash industrial-sidreasoner-rl-beam-hash \
 	games-sidreasoner-niche-data office-sidreasoner-niche-data industrial-sidreasoner-niche-data \
 	games-sidreasoner-rl-div office-sidreasoner-rl-div industrial-sidreasoner-rl-div \
 	games-sidreasoner-user-embed office-sidreasoner-user-embed industrial-sidreasoner-user-embed \
@@ -276,7 +277,7 @@ $(eval $(call SIDREASONER_TARGET_NGRAM,games))
 $(eval $(call SIDREASONER_TARGET_NGRAM,office))
 $(eval $(call SIDREASONER_TARGET_NGRAM,industrial))
 
-# Stage 3 RL: Rollout-Beam 正确性 reward + 多样性(前置同 rl-bleu)
+# Stage 3 RL: Rollout-Beam 正确性 reward + 多样性(Hash 无需 User Embedding)
 define SIDREASONER_TARGET_BEAM_DIV
 $(1)-sidreasoner-$(3):
 	DATASET=$(1) CUDA_VISIBLE_DEVICES="$(SIDR_GPUS)" bash scripts/sidreasoner/rl_beam_$(2).sh $$$${ARGS:-}
@@ -293,6 +294,9 @@ $(eval $(call SIDREASONER_TARGET_BEAM_DIV,industrial,llmjudge,rl-beam-llmjudge))
 $(eval $(call SIDREASONER_TARGET_BEAM_DIV,games,niche,rl-beam-niche))
 $(eval $(call SIDREASONER_TARGET_BEAM_DIV,office,niche,rl-beam-niche))
 $(eval $(call SIDREASONER_TARGET_BEAM_DIV,industrial,niche,rl-beam-niche))
+$(eval $(call SIDREASONER_TARGET_BEAM_DIV,games,hash,rl-beam-hash))
+$(eval $(call SIDREASONER_TARGET_BEAM_DIV,office,hash,rl-beam-hash))
+$(eval $(call SIDREASONER_TARGET_BEAM_DIV,industrial,hash,rl-beam-hash))
 
 # Niche(小众物品)多样性奖励的离线预处理: 物品流行度/niche 字典 +
 # CoT 语料词频(df/BM25 idf/SIF 词向量/自动域内停用词)。
@@ -305,7 +309,7 @@ $(eval $(call SIDREASONER_NICHE_DATA_TARGET,games))
 $(eval $(call SIDREASONER_NICHE_DATA_TARGET,office))
 $(eval $(call SIDREASONER_NICHE_DATA_TARGET,industrial))
 
-# Stage 3 RL 通用入口: CORR=steprule|beam|beam-div, DIV=bleu|ngram|none,
+# Stage 3 RL 通用入口: CORR=steprule|beam|beam-div, DIV=bleu|ngram|llmjudge|hash|none,
 # COMBINE=add|mul(默认取 config); 例:
 #   make games-sidreasoner-rl-div CORR=beam DIV=ngram COMBINE=mul
 define SIDREASONER_TARGET_DIV

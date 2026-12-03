@@ -246,8 +246,8 @@ CONFIG: Dict[str, Any] = {
             # similarity: 多样性度量。bleu = SymBLEU(DIVER 官方口径, 受
             #   bleu_smoothing 影响); ngram_jaccard = 1 - |G_n(a)∩G_n(b)| /
             #   |G_n(a)∪G_n(b)|(n-gram 集合 Jaccard); llmjudge = LLM-as-a-Judge
-            #   语义相似度(逐维 0-4, judge 可见双方用户历史)。rl_ngram.sh /
-            #   INTER_DIV_METRIC=ngram|llmjudge 会强制覆盖。
+            #   语义相似度(逐维 0-4, judge 可见双方用户历史); hash = 1 减跨 query
+            #   全量 rollout 的哈希词频向量平均余弦相似度。INTER_DIV_METRIC 可覆盖。
             "similarity": "bleu",
             "ngram_n": 1,                   # ngram_jaccard 的 n 阶数
             # ---- 以下仅 llmjudge 使用（默认地址在 Make 入口启用单卡托管，见 README） ----

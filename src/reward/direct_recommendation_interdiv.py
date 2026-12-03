@@ -100,13 +100,8 @@ def _get_addon(kwargs: dict):
 def build_diversity_addon(kwargs: dict):
     from src.reward.interdiv import InterQueryDiversityAddon
 
-    if not kwargs.get("user_embedding_path"):
-        raise ValueError(
-            "enable_inter_query_diversity=True 需要 user_embedding_path"
-            "(先运行 make <dataset>-sidreasoner-user-embed 生成离线缓存)。"
-        )
     return InterQueryDiversityAddon(
-        user_embedding_path=kwargs["user_embedding_path"],
+        user_embedding_path=kwargs.get("user_embedding_path"),
         top_k_neighbors=kwargs.get("top_k_neighbors", 8),
         same_user_jaccard=kwargs.get("same_user_jaccard", 0.8),
         bleu_div_len=kwargs.get("bleu_div_len", 1000),

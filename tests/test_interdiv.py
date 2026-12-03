@@ -42,6 +42,72 @@ def _resp(cot, answer="<a_1><b_2><c_3>"):
     return f"<think>\n{cot}\n</think>\n\n{answer}"
 
 
+def test_hash_compares_all_other_rollouts_and_strips_sid_tags():
+    from src.reward.interdiv.hash_diversity import compute_hash_diversity
+
+    responses = [
+        _resp("Pen pen <a_99> notebook"),
+        _resp("Pen notebook"),
+        _resp("coffee mug"),
+        _resp("笔记"),
+    ]
+    td, counts = compute_hash_diversity(responses, [[0, 3], [1], [2]])
+    similarity = 3 / np.sqrt(10)
+    assert td == pytest.approx([1 - similarity / 2, 1 - similarity / 3, 1, 1])
+    assert counts.tolist() == [2, 3, 3, 2]
+    td, counts = compute_hash_diversity(responses, [[0, 1, 2, 3]])
+    assert td.tolist() == [1, 1, 1, 1]
+    assert counts.tolist() == [0, 0, 0, 0]
+
+
+def test_hash_reward_reuses_stage3_beam_base_gates_and_logging(tmp_path, monkeypatch):
+    from src.reward import direct_recommendation_interdiv as reward
+
+    monkeypatch.setattr(reward, "_ADDON", None)
+    monkeypatch.setattr(reward, "_BASE_COMPUTER", None)
+    monkeypatch.setattr(reward, "_BASE_KEY", None)
+    metrics = tmp_path / "metrics.jsonl"
+    wrong_sid = "<a_9><b_2><c_3>"
+    responses = [
+        _resp("alpha alpha alpha alpha alpha"),
+        _resp("alpha alpha alpha alpha alpha", wrong_sid),
+        _resp("alpha alpha alpha alpha alpha", "<a_1><b_9><c_9>"),
+        _resp("beta beta beta beta beta", wrong_sid),
+        _resp("gamma"),
+    ]
+    extras = [
+        {"split": "train", "index": i % 2, "beam_search_results": GT}
+        for i in range(len(responses))
+    ]
+    kwargs = {
+        "data_sources": ["test"] * len(responses),
+        "solution_strs": responses,
+        "ground_truths": [GT] * len(responses),
+        "correctness_reward_type": "onerec_rollout_beam",
+        "similarity": "hash",
+        "success_mode": "prefix",
+        "lambda_init": 0.8,
+        "lambda_final": 0.8,
+        "sigma": 1,
+        "require_trainer_step": True,
+        "metrics_path": str(metrics),
+    }
+    results = reward.rule_base_reward(extra_infos=extras, trainer_step=100, **kwargs)
+    assert [r["base_reward"] for r in results] == [3] * 5
+    assert [r["td"] for r in results] == pytest.approx([0.5, 1 / 3, 0.5, 1, 1])
+    assert [r["n_refs"] for r in results] == [2, 3, 2, 3, 2]
+    assert [r["score"] for r in results] == pytest.approx([3.4, 3, 3.4, 3, 3])
+
+    validation = reward.rule_base_reward(
+        extra_infos=[dict(extra, split="test") for extra in extras], **kwargs
+    )
+    assert [r["score"] for r in validation] == [3] * 5
+    record = json.loads(metrics.read_text())
+    assert record["step"] == 100
+    assert record["similarity"] == "hash"
+    assert record["critic/diversity_rewards/mean"] == pytest.approx(0.16)
+
+
 # --------------------------------------------------------------------------- #
 # BLEU(DIVER 口径)
 # --------------------------------------------------------------------------- #

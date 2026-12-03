@@ -103,8 +103,9 @@ make games-sidreasoner-rl-beam-llmjudge  # Rollout-Beam + LLM-AS-A-JUDGE(加法�
 
 make games-sidreasoner-niche-data        # Niche 多样性的离线预处理(一次性; 见 docs 第 8 节)
 make games-sidreasoner-rl-beam-niche     # Rollout-Beam + Niche 小众物品多样性(默认 SIF 总结句)
+make games-sidreasoner-rl-beam-hash      # Rollout-Beam + Hash CoT 多样性(无需 User Embedding)
 
-# 通用入口(CORR=steprule|beam|beam-div, DIV=bleu|ngram|none, COMBINE=add|mul):
+# 通用入口(CORR=steprule|beam|beam-div, DIV=bleu|ngram|llmjudge|hash|none, COMBINE=add|mul):
 #   make games-sidreasoner-rl-div CORR=beam DIV=ngram COMBINE=mul
 
 # 挂 tmux 跑:
@@ -126,6 +127,7 @@ make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_bleu
 make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_ngram
 make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_llmjudge
 make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_niche
+make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_hash
 
 # 4) 思考模式评估 & 计算指标 & 画图
 DATASET=games MODEL=checkpoints/RecRL_Reasoning/xxxx/actor_merged python3 -m src.eval.sidreasoner_eval_think --output xxxxx
@@ -147,6 +149,33 @@ make games-sidreasoner-eval MODEL=stage2
 checkpoint 的 `global_step_N/actor_merged`。两项均省略时才使用当前实验配置。
 不需要清空当前的 `rl.artifacts.experiment`。单步评测可用 `MODEL` 选择历史模型，批量评测可向 `think_sweep.sh` 传入目录，
 或执行 `make games-sidreasoner-think-sweep CKPT_ROOT=<合并模型根目录>`。
+
+### Hash reward 的训练和评估
+
+Hash 用 MD5 词频桶将 CoT 编成 1024 维向量，再对跨 query 的全部 rollout
+取 `1 - 平均余弦相似度`。训练入口沿用 Stage 2 的 `final_checkpoint`、
+每个 prompt 采样 16 条 rollout、`0.8` 多样性权重和每 100 step 存盘。
+Hash 的原始分记录在 `td`，有效 CoT 按现有 SID 成功门槛和塑形逻辑获得加分。
+
+默认路径下，以 Games、官方 SID 和默认贪心 think 评估为例：
+
+```bash
+make games-sidreasoner-rl-beam-hash
+make games-sidreasoner-merge RL_SUFFIX=_rolloutbeam_hash
+make games-sidreasoner-think-sweep CKPT_ROOT=checkpoints/RecRL_Reasoning/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_hash
+make games-sidreasoner-metrics RESULT=results/sidreasoner/Games/think_rolloutbeam_hash/step_100.json
+make games-sidreasoner-curves
+
+for result in results/sidreasoner/Games/think_rolloutbeam_hash/step_*.json; do
+  make games-diversity-analyze INPUT="$result"
+done
+.venv/bin/python -m src.analysis.diversity_curves results/diversity/Games/think_rolloutbeam_hash
+```
+
+训练日志在 `logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_hash.log`。
+同目录的 `*_interdiv_metrics.jsonl` 记录每步的正确性、多样性和总 reward，
+可以用 `make games-sidreasoner-reward-curves ARGS="--components --metrics logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_hash_interdiv_metrics.jsonl --out results/sidreasoner/Games/figures/hash_rewards.png"` 绘图。
+配置了 `rl.artifacts` 时，合并和 think sweep 可直接使用配置中的路径。
 
 ## SFT 变体: GEM 损失(Stage 1/2, 可选)
 
@@ -406,7 +435,7 @@ raw=保留 SID 双视角)。早期结论: 多样性坍缩发生在 Stage 2 SFT �
 ```
 
 [`DEFAULT_SERIES`](src/analysis/diversity_curves.py) 中每条曲线用 `subdir` 指定实验目录，
-用 `key` 指定指标。默认比较 `think_rolloutbeam` 和 `think_rolloutbeam_ngram` 的文本成对余弦相似度
+用 `key` 指定指标。默认比较 `think_rolloutbeam`、`think_rolloutbeam_ngram` 和 `think_rolloutbeam_hash` 的文本成对余弦相似度
 和 3-gram Jaccard 相似度均值。直接传入单个实验目录时，每个已配置指标只绘制一次。
 配置了 `rl.artifacts` 的实验使用 `figures_dir`，旧结果目录默认输出 `diversity_curves.png`。
 可用 `--out` 指定图片路径。

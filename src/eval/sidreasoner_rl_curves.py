@@ -79,6 +79,8 @@ DEFAULT_SERIES = [
      "subdir": "think_bleu", "color": C_BLUE, "ls": "-", "marker": "o"},
     {"label": "N-Gram",
      "subdir": "think_ngram", "color": C_RED, "ls": "--", "marker": "s"},
+    {"label": "Rollout-Beam + Hash",
+     "subdir": "think_rolloutbeam_hash", "color": C_GOLD, "ls": "-.", "marker": "P"},
 ]
 
 # SIDReasoner 官方论文(arXiv:2603.23183, Table 2)思考模式的最终结果,
