@@ -27,6 +27,23 @@ from config import load_config
 from src.train.common import resolve_category
 
 
+RECOMMENDATION_SYSTEM_PROMPT = (
+    "Below is an instruction that describes a task, paired with an "
+    "input that provides further context. Write a response that "
+    "appropriately completes the request.\nCan you recommend the "
+    "next item for the user based on their interaction history?\n"
+)
+
+
+def reasoning_recommendation_prompt(history):
+    return (
+        f"The user has sequentially interacted with items {history}. "
+        "Can you recommend the next item for him? Let's think step by "
+        "step before making recommendation. Directly output the item "
+        "SID after thinking."
+    )
+
+
 class Reasoning_RL_Dataset(Dataset):
     """
     迁移自 create_reasoning_rl_data.py: RL 用的推理推荐数据集,
@@ -75,12 +92,7 @@ class Reasoning_RL_Dataset(Dataset):
         return len(self.data)
 
     def generate_prompt_title(self, history):
-        return (
-            f"The user has sequentially interacted with items {history}. "
-            "Can you recommend the next item for him? Let's think step by "
-            "step before making recommendation. Directly output the item "
-            "SID after thinking."
-        )
+        return reasoning_recommendation_prompt(history)
 
     def get_history(self, row):
         history_item_sid = eval(row["history_item_sid"])
@@ -98,18 +110,12 @@ class Reasoning_RL_Dataset(Dataset):
         }
 
     def pre(self, idx):
-        instruction = (
-            "Below is an instruction that describes a task, paired with an "
-            "input that provides further context. Write a response that "
-            "appropriately completes the request.\nCan you recommend the "
-            "next item for the user based on their interaction history?\n"
-        )
         history_data = self.get_history(self.data.iloc[idx])
         if self.dedup and history_data["dedup"]:
             return None
         prompt = self.generate_prompt_title(history_data["history_str"])
         messages = [
-            {"role": "system", "content": instruction},
+            {"role": "system", "content": RECOMMENDATION_SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ]
         return {

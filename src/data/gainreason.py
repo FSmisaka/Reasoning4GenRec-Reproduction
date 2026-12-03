@@ -70,9 +70,9 @@ def load_split(data_root, category, split, *, max_history=None, sample=-1, seed=
     ]
 
 
-def chat_prompt_ids(tokenizer, user, *, thinking):
+def chat_prompt_ids(tokenizer, user, *, thinking, system_prompt=_SYSTEM):
     messages = [
-        {"role": "system", "content": _SYSTEM},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": user},
     ]
     ids = tokenizer.apply_chat_template(

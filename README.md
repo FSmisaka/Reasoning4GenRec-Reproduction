@@ -70,8 +70,29 @@ make industrial-gainreason-eval MODEL=runs/gainreason/Industrial_and_Scientific/
 评测从测试集历史贪心生成一条推理，再用全目录 SID 约束束搜索，
 结果写入 `results/gainreason/<Category>/<stage>.json`，包含 HR/Recall 和 NDCG@5/10
 及逐样本结果。第三阶段依据论文实现 PGRO、PGRU 和打包前缀的注意力掩码，
-使用 PyTorch 和 Transformers 进行训练与采样。公开实现范围、实验设置和复现口径见
+使用 PyTorch 和 Transformers 进行训练与采样。默认与本仓库 SIDReasoner 对齐，每批
+采样 256 个 query，每个 query 生成 16 条 rollout，每批更新一次，共训练 10 个 epoch，
+单条响应最多 1024 token。公开实现范围、实验设置和复现口径见
 [GainReason 论文与实现依据](docs/gainreason.md)。
+
+### 复用 SIDReasoner Stage 2
+
+```bash
+make games-gainreason-rl MODEL=runs/sidreasoner/Video_Games_stage2_activation/final_checkpoint
+make games-gainreason-eval MODEL=runs/gainreason/Video_Games/rl_sidreasoner/final_checkpoint
+```
+
+训练和评测根据 checkpoint 词表选择格式。共用 SIDReasoner Stage 2 时，沿用其
+RL 提示词，在 `</think>` 后直接预测 SID，使用与该 checkpoint 一致的 SID 目录。
+这一分支写入 `rl_sidreasoner/`，原 GainReason 三阶段分支写入 `rl/`。
+
+两个分支都在各自目录下写 `metrics.jsonl`，每次优化器更新记录一行，多卡全局汇总。
+`sid_unparsed_rate = n_sid_unparsed / n_rollouts` 使用 SIDReasoner 的解析器检查实际采样的响应，
+并单独报告目录合法率、首层和完整匹配率、CoT 闭合率和多样性覆盖率。
+正确性沿用 StepRule，多样性使用同一查询内可用 CoT 的 unigram Jaccard 距离，
+未能比较的轨迹按零计并记录覆盖率。这两项只用于诊断。
+`critic/total_rewards/*` 记录轨迹净 predictive gain 的统计。`pgro_loss` 和 `pgru_loss`
+记录实际优化的损失分量。采样的推理和答案共用 `training.rl.max_reasoning_tokens` 的长度预算。
 
 # 3. SIDReasoner(KDD'26)
 

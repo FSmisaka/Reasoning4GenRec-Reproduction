@@ -12,16 +12,10 @@ from tqdm import tqdm
 from transformers import GenerationConfig
 
 from config import load_config
-from src.data.gainreason import (
-    REASONING_CLOSE,
-    SID_AFTER_REASONING,
-    SID_BEGIN_TOKEN,
-    load_sid_index,
-    load_split,
-    reasoning_prompt_ids,
-)
+from src.data.gainreason import load_sid_index, load_split
 from src.eval.metrics import rank_metrics, rank_of
-from src.models.gainreason import checkpoint_path, load_model, sid_token_ids, token_id
+from src.models.gainreason import checkpoint_path, load_model, sid_token_ids
+from src.models.gainreason_protocol import reasoning_protocol
 from src.train.common import pick_device, resolve_category, run_config
 
 
@@ -35,23 +29,16 @@ def _left_pad(sequences, pad_id, device):
     return input_ids.to(device), attention_mask.to(device)
 
 
-def _reasoning_generation(tokenizer, model, max_tokens, pad_id):
-    closing = token_id(tokenizer, REASONING_CLOSE)
-    sid_begin = token_id(tokenizer, SID_BEGIN_TOKEN)
-    eos_ids = model.generation_config.eos_token_id
-    if eos_ids is None:
-        eos_ids = tokenizer.eos_token_id
-    if isinstance(eos_ids, int):
-        eos_ids = [eos_ids]
-    return closing, GenerationConfig(
+def _reasoning_generation(protocol, max_tokens, pad_id):
+    return GenerationConfig(
         do_sample=False,
         max_new_tokens=max_tokens,
-        eos_token_id=sorted(set(eos_ids or ()) | {closing, sid_begin}),
+        eos_token_id=list(protocol.reasoning_stop_ids),
         pad_token_id=pad_id,
     )
 
 
-def _reasoning_contexts(model, tokenizer, prompts, close_id, generation, device):
+def _reasoning_contexts(model, tokenizer, prompts, protocol, generation, device):
     stop_ids = set(generation.eos_token_id)
     ids, mask = _left_pad(prompts, generation.pad_token_id, device)
     outputs = model.generate(
@@ -59,15 +46,14 @@ def _reasoning_contexts(model, tokenizer, prompts, close_id, generation, device)
         attention_mask=mask,
         generation_config=generation,
     )
-    suffix = [close_id] + tokenizer.encode(SID_AFTER_REASONING, add_special_tokens=False)
-    newline = tokenizer.encode("\n", add_special_tokens=False)
     contexts, traces, closed = [], [], []
     for prompt, sequence in zip(prompts, outputs[:, ids.shape[1]:].tolist()):
         reasoning = list(takewhile(lambda token: token not in stop_ids, sequence))
-        close_found = len(reasoning) < len(sequence) and sequence[len(reasoning)] == close_id
+        close_found = len(reasoning) < len(sequence) and sequence[len(reasoning)] == protocol.close_id
         # Complete the output boundary if the model ran out of tokens or ended early.
-        boundary = suffix if close_found or not reasoning else newline + suffix
-        contexts.append(prompt + reasoning + boundary)
+        needs_newline = not close_found and reasoning and not tokenizer.decode([reasoning[-1]]).endswith("\n")
+        boundary = (*protocol.newline, *protocol.answer_prefix) if needs_newline else protocol.answer_prefix
+        contexts.append([*prompt, *reasoning, *boundary])
         traces.append(tokenizer.decode(reasoning, skip_special_tokens=True).strip())
         closed.append(close_found)
     return contexts, traces, closed
@@ -121,7 +107,7 @@ def _rank_items(model, contexts, catalog, allowed, num_beams, top_k, pad_id, dev
 
 
 @torch.inference_mode()
-def evaluate(model, tokenizer, examples, sid_index, options, device):
+def evaluate(model, tokenizer, examples, sid_index, options, device, *, protocol=None):
     batch_size = options["batch_size"]
     num_beams = options["num_beams"]
     max_tokens = options["max_reasoning_tokens"]
@@ -137,14 +123,15 @@ def evaluate(model, tokenizer, examples, sid_index, options, device):
     if pad_id is None:
         raise ValueError("GainReason tokenizer has no padding or EOS token")
     catalog, allowed = _catalog_tokens(tokenizer, sid_index)
-    close_id, generation = _reasoning_generation(tokenizer, model, max_tokens, pad_id)
+    protocol = protocol or reasoning_protocol(tokenizer, model)
+    generation = _reasoning_generation(protocol, max_tokens, pad_id)
     model.eval()
     predictions, ranks = [], []
     for start in tqdm(range(0, len(examples), batch_size), desc="GainReason evaluation"):
         batch = examples[start:start + batch_size]
-        prompts = [reasoning_prompt_ids(tokenizer, example.history) for example in batch]
+        prompts = [protocol.prompt_ids(tokenizer, example.history) for example in batch]
         contexts, traces, closed = _reasoning_contexts(
-            model, tokenizer, prompts, close_id, generation, device
+            model, tokenizer, prompts, protocol, generation, device
         )
         ranked = _rank_items(
             model, contexts, catalog, allowed, num_beams, max(k_list), pad_id, device
@@ -191,13 +178,15 @@ def main(cfg=None, output=None):
     device = pick_device()
     model, tokenizer = load_model(model_path, cfg["model"]["dtype"])
     model.to(device)
-    metrics, predictions = evaluate(model, tokenizer, examples, sid_index, options, device)
+    protocol = reasoning_protocol(tokenizer, model)
+    metrics, predictions = evaluate(model, tokenizer, examples, sid_index, options, device, protocol=protocol)
 
     label = model_path.parent.name if model_path.name == "final_checkpoint" else model_path.name
     output_path = Path(output or Path(options["output_dir"]) / category / f"{label}.json")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "model": str(model_path),
+        "prompt_protocol": protocol.name,
         "config": run_config(cfg, category),
         "test": metrics,
         "n_test": len(predictions),

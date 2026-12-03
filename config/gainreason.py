@@ -58,14 +58,15 @@ CONFIG = {
             "gradient_checkpointing": True,
         },
         "rl": {
-            # A frozen rollout batch supplies several optimizer steps. Both sizes count prompts.
-            "batch_size": 480,
-            "micro_batch_size": 48,
-            "epochs": 2,
+            # Match the SIDReasoner baseline protocol: one optimizer update per sampling batch.
+            # Both batch sizes count global queries.
+            "batch_size": 256,
+            "micro_batch_size": 256,
+            "epochs": 10,
             "lr": 5e-7,
-            "group_size": 8,
+            "group_size": 16,
             "temperature": 1.0,
-            "max_reasoning_tokens": 512,
+            "max_reasoning_tokens": 1024,
             "max_segments": 20,
             "pgru_weight": 0.5,
             "pgru_width": 0.2,
