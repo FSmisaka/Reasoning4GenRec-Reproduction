@@ -43,6 +43,7 @@ endif
 	games-tiger office-tiger industrial-tiger \
 	games-caser office-caser industrial-caser \
 	games-gru4rec office-gru4rec industrial-gru4rec \
+	$(foreach dataset,games office industrial,$(addprefix $(dataset)-gainreason,-teacher -itemic -activation -rl -eval) $(dataset)-gainreason) \
 	games-sidreasoner-sft office-sidreasoner-sft industrial-sidreasoner-sft \
 	games-sidreasoner-activation office-sidreasoner-activation industrial-sidreasoner-activation \
 	games-sidreasoner-sft-gem office-sidreasoner-sft-gem industrial-sidreasoner-sft-gem \
@@ -148,6 +149,16 @@ office-gru4rec:
 
 industrial-gru4rec:
 	DATASET=industrial $(PY) -m src.train.gru4rec
+
+define GAINREASON_TARGET
+$(1)-gainreason:
+	DATASET=$(1) PY="$(PY)" bash scripts/gainreason/run.sh all
+
+$(foreach step,teacher itemic activation rl eval,$(1)-gainreason-$(step)):
+	DATASET=$(1) PY="$(PY)" bash scripts/gainreason/run.sh $$(patsubst $(1)-gainreason-%,%,$$@)
+endef
+
+$(foreach dataset,games office industrial,$(eval $(call GAINREASON_TARGET,$(dataset))))
 
 # SIDReasoner: 目标名 <dataset>-sidreasoner-<step>
 #   sft / activation / rl / eval  -> scripts/sidreasoner/<step>.sh

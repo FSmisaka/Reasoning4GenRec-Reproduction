@@ -34,6 +34,45 @@ make smoke                 # 冒烟测试
 
 office / industrial 把 `games` 换掉即可。
 
+## GainReason
+
+GainReason 沿用本仓库 `games`、`office`、`industrial` 的 Amazon
+训练、验证、测试切分及当前 SID 目录。超参数和路径集中在
+[`config/gainreason.py`](config/gainreason.py)。
+
+```bash
+make download-model                   # Qwen3-1.7B，默认路径 ../Qwen3-1.7B
+make industrial-gainreason-teacher     # 有对应的离线推理 JSONL 时跳过
+make industrial-gainreason             # 依次训练三个阶段并评测
+```
+
+Teacher 使用 `teacher.model` 指向的 Qwen3-8B，仅根据训练切分生成激活样本。
+默认从 `../Qwen3-8B` 加载。可用 `hf download Qwen/Qwen3-8B --local-dir ../Qwen3-8B`
+下载权重，或将配置指向已有的模型目录。
+已有离线样本可通过 `data.reasoning_file` 指定，默认路径为
+`data/raw/Amazon/rec_reasoning_verl/<Category>/train_reasoning_4step.jsonl`。
+JSONL 需要 `history_item_sid`、`item_sid` 和含 `<Step>...</Step>` 的 `reasoning`，
+历史和目标 SID 要与当前训练数据对应。
+
+也可分别运行各阶段。用 `CUDA_VISIBLE_DEVICES=0,1,...` 指定训练卡，
+各阶段的 batch 配置须满足卡数和梯度累积的整除条件。
+
+```bash
+make industrial-gainreason-itemic
+make industrial-gainreason-activation
+make industrial-gainreason-rl
+make industrial-gainreason-eval
+# 指定已有 checkpoint 单独评测
+make industrial-gainreason-eval MODEL=runs/gainreason/Industrial_and_Scientific/activation/final_checkpoint
+```
+
+各阶段 checkpoint 保存在 `runs/gainreason/<Category>/<stage>/final_checkpoint/`。
+评测从测试集历史贪心生成一条推理，再用全目录 SID 约束束搜索，
+结果写入 `results/gainreason/<Category>/<stage>.json`，包含 HR/Recall 和 NDCG@5/10
+及逐样本结果。第三阶段依据论文实现 PGRO、PGRU 和打包前缀的注意力掩码，
+使用 PyTorch 和 Transformers 进行训练与采样。公开实现范围、实验设置和复现口径见
+[GainReason 论文与实现依据](docs/gainreason.md)。
+
 # 3. SIDReasoner(KDD'26)
 
 论文 Table 2 = 3 阶段后, 以 Stage 3 模型做思考模式评估:
