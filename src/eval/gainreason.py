@@ -182,6 +182,8 @@ def main(cfg=None, output=None):
     metrics, predictions = evaluate(model, tokenizer, examples, sid_index, options, device, protocol=protocol)
 
     label = model_path.parent.name if model_path.name == "final_checkpoint" else model_path.name
+    if model_path.name.startswith("global_step_") and model_path.parent.name in ("rl", "rl_sidreasoner"):
+        label = f"{model_path.parent.name}_{model_path.name}"
     output_path = Path(output or Path(options["output_dir"]) / category / f"{label}.json")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {

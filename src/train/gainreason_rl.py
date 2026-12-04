@@ -6,6 +6,8 @@ import re
 from bisect import bisect_left
 from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import torch
@@ -293,6 +295,24 @@ def training_metrics(trajectories, loss_terms, pgru_weight):
     }
 
 
+def _save_checkpoint(model, tokenizer, destination):
+    # Publish the model and tokenizer together after both writes succeed.
+    with TemporaryDirectory(dir=destination.parent, prefix=f".{destination.name}-") as directory:
+        staged = Path(directory) / "checkpoint"
+        model.save_pretrained(staged)
+        tokenizer.save_pretrained(staged)
+        previous = Path(directory) / "previous"
+        if destination.exists():
+            destination.rename(previous)
+        try:
+            staged.rename(destination)
+        except BaseException:
+            if previous.exists():
+                previous.rename(destination)
+            raise
+    print(f"GainReason Stage 3 checkpoint: {destination}", flush=True)
+
+
 def train(category, config=None):
     config = config or load_config("gainreason")
     cfg = config["training"]["rl"]
@@ -312,19 +332,22 @@ def train(category, config=None):
         raise ValueError("Stage 3 temperature、pgru_width 和 advantage_epsilon 必须大于 0")
     if not 0 <= cfg["clip_epsilon"] < 1 or cfg["pgru_weight"] < 0:
         raise ValueError("Stage 3 clip_epsilon 必须在 [0, 1) 内，pgru_weight 必须非负")
+    save_freq = cfg.get("save_freq", 100)
+    if type(save_freq) is not int or save_freq < 1:
+        raise ValueError("training.rl.save_freq 必须为正整数")
     if torch.cuda.is_available():
         torch.cuda.set_device(local_rank)
     device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else pick_device())
     if world_size > 1:
         dist.init_process_group(backend="nccl")
     try:
-        _train(category, config, cfg, data_cfg, device, rank, world_size)
+        _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq)
     finally:
         if world_size > 1:
             dist.destroy_process_group()
 
 
-def _train(category, config, cfg, data_cfg, device, rank, world_size):
+def _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq):
     set_seed(cfg["seed"] + rank)
     output_dir = config["training"]["output_dir"]
     source = os.environ.get("MODEL") or checkpoint_path(category, "activation", output_dir=output_dir)
@@ -420,15 +443,18 @@ def _train(category, config, cfg, data_cfg, device, rank, world_size):
                         f"GainReason epoch={epoch + 1} step={step} loss={record['loss']:.6f} "
                         f"sid_unparsed={record['sid_unparsed_rate']:.1%}", flush=True,
                     )
+                if step % save_freq == 0:
+                    if rank == 0:
+                        _save_checkpoint(model, tokenizer, run_dir / f"global_step_{step}")
+                    if world_size > 1:
+                        dist.barrier()
     if rank == 0:
         destination = checkpoint_path(category, stage, output_dir=output_dir)
-        model.save_pretrained(destination)
-        tokenizer.save_pretrained(destination)
+        _save_checkpoint(model, tokenizer, destination)
         with (run_dir / "training.json").open("w", encoding="utf-8") as output:
             json.dump({"config": config, "category": category, "source": str(source),
                        "prompt_protocol": protocol.name, "history": history},
                       output, ensure_ascii=False, indent=2)
-        print(f"GainReason Stage 3 checkpoint: {destination}", flush=True)
     if world_size > 1:
         dist.barrier()
 

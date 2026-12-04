@@ -58,15 +58,14 @@ CONFIG = {
             "gradient_checkpointing": True,
         },
         "rl": {
-            # Match the SIDReasoner baseline protocol: one optimizer update per sampling batch.
-            # Both batch sizes count global queries.
-            "batch_size": 256,
-            "micro_batch_size": 256,
-            "epochs": 10,
+            # GainReason Appendix B.1. Both batch sizes count global queries.
+            "batch_size": 480,
+            "micro_batch_size": 48,
+            "epochs": 2,
             "lr": 5e-7,
-            "group_size": 16,
+            "group_size": 8,
             "temperature": 1.0,
-            "max_reasoning_tokens": 1024,
+            "max_reasoning_tokens": 512,
             "max_segments": 20,
             "pgru_weight": 0.5,
             "pgru_width": 0.2,
@@ -74,6 +73,7 @@ CONFIG = {
             "advantage_epsilon": 1e-8,
             "seed": 42,
             "limit": None,
+            "save_freq": 100,  # Optimizer steps.
             # Per worker. Reduce these for lower-memory devices.
             "rollout_batch_size": 8,
             "forward_batch_size": 4,

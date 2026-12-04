@@ -66,19 +66,23 @@ make industrial-gainreason-eval
 make industrial-gainreason-eval MODEL=runs/gainreason/Industrial_and_Scientific/activation/final_checkpoint
 ```
 
-各阶段 checkpoint 保存在 `runs/gainreason/<Category>/<stage>/final_checkpoint/`。
+各阶段的最终 checkpoint 保存在 `runs/gainreason/<Category>/<stage>/final_checkpoint/`。
+第三阶段还会每 100 个优化器 step 在同级目录写一个 `global_step_N/`。
+保存间隔由 `training.rl.save_freq` 控制。每份 checkpoint 包含模型和 tokenizer，可直接评测。
 评测从测试集历史贪心生成一条推理，再用全目录 SID 约束束搜索，
-结果写入 `results/gainreason/<Category>/<stage>.json`，包含 HR/Recall 和 NDCG@5/10
+结果写入 `results/gainreason/<Category>/<stage>.json`，中途 checkpoint 的文件名加上
+`_global_step_N`。结果包含 HR/Recall 和 NDCG@5/10
 及逐样本结果。第三阶段依据论文实现 PGRO、PGRU 和打包前缀的注意力掩码，
-使用 PyTorch 和 Transformers 进行训练与采样。默认与本仓库 SIDReasoner 对齐，每批
-采样 256 个 query，每个 query 生成 16 条 rollout，每批更新一次，共训练 10 个 epoch，
-单条响应最多 1024 token。公开实现范围、实验设置和复现口径见
+使用 PyTorch 和 Transformers 进行训练与采样。默认每批采样 480 个 query，每个 query 生成
+8 条 rollout，每 48 个 query 更新一次，共训练 2 个 epoch，单条响应最多 512 token。
+公开实现范围、实验设置和复现口径见
 [GainReason 论文与实现依据](docs/gainreason.md)。
 
 ### 复用 SIDReasoner Stage 2
 
 ```bash
 make games-gainreason-rl MODEL=runs/sidreasoner/Video_Games_stage2_activation/final_checkpoint
+make games-gainreason-eval MODEL=runs/gainreason/Video_Games/rl_sidreasoner/global_step_100
 make games-gainreason-eval MODEL=runs/gainreason/Video_Games/rl_sidreasoner/final_checkpoint
 ```
 

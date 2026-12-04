@@ -30,7 +30,7 @@ GainReason 用目标物品 Semantic ID（SID）的预测概率变化来训练推
 
 论文采用 `λ=0.5`、`W=0.2`、2 个 epoch、训练批量 480、micro-batch 48 和学习率 `5e-7`。原实验基于 verl 和 vLLM，在 8 张 A100 80 GB 上运行。每条输入采样 8 条轨迹，温度为 1，最长响应为 512 token。公式 11 给出了裁剪系数 `η` 的作用，附录 B.1 未给出具体取值。 [论文 §3.4、附录 B.1](https://arxiv.org/html/2611.21441v1)
 
-本仓库用 Transformers 和 PyTorch 实现这一阶段。基线默认与 SIDReasoner 对齐，每批采样 256 个 query，每个 query 生成 16 条轨迹。全局 `micro_batch_size=256` 对应每批更新一次。默认训练 10 个 epoch，最长响应为 1024 token。复现论文的采样和训练预算时，可在配置中分别将 `batch_size`、`micro_batch_size`、`group_size`、`epochs`、`max_reasoning_tokens` 设为 480、48、8、2、512。裁剪系数默认 `0.2`。计算 PG 时，分支的 `</think>` 与 SID 起始标记作为条件输入，分数只计入目标 SID 的内容 token。 [训练实现](../src/train/gainreason_rl.py) · [参数](../config/gainreason.py)
+本仓库用 Transformers 和 PyTorch 实现这一阶段，默认沿用上述论文训练参数。全局 `batch_size=480` 和 `micro_batch_size=48` 都按 query 计数，每个完整采样批执行 10 次优化器更新。裁剪系数默认 `0.2`。计算 PG 时，分支的 `</think>` 与 SID 起始标记作为条件输入，分数只计入目标 SID 的内容 token。 [训练实现](../src/train/gainreason_rl.py) · [参数](../config/gainreason.py)
 
 共用 SIDReasoner Stage 2 时，打分分支在 `</think>` 后直接接 SID。训练采样会在相同长度预算内保留模型实际输出的答案，供现有 SIDReasoner 解析器统计。StepRule 正确性和组内 n-gram 多样性写入逐步指标，模型优化使用 PGRO 和 PGRU。 [运行与指标说明](../README.md#复用-sidreasoner-stage-2)
 
