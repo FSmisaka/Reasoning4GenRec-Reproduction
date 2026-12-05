@@ -347,9 +347,9 @@ make games-sidreasoner-think MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage
 
 ## LLM-Judge 多样性 reward
 
-Judge 结合双方用户历史，比较引用位置（`position`）、覆盖比例（`coverage`）、
-物品关系（`relation`）和偏好推断结构（`profile`）。每维相似度为 0–4 分，
-四个分数等权，`sim = mean/4`，`TD = 1 - sim`。
+Judge 结合双方用户历史，比较引用位置（`position`）、物品关系（`relation`）和
+偏好推断结构（`profile`）。每维相似度为 0–4 分，三个分数等权，`sim = mean/4`，
+`TD = 1 - sim`。
 
 ```bash
 # 1) 离线用户向量(若已生成可跳过)
@@ -366,8 +366,8 @@ CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 - 探针和训练各自启动同卡 Judge，等模型就绪后再执行任务，结束时关闭服务。模型目录
   默认取 `model.base_model`，可用 `JUDGE_MODEL_PATH` 指向本地基础模型。探针凭缓存计算
   beam 正确性分和邻居，默认使用 CPU，GPU 上只加载 Judge。
-- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。Judge 先在回复正文写出
-  各维的分类依据，再输出四维分数 JSON。请求使用 `enable_thinking=false` 和 temperature=0。
+- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。Judge 输出一个包含三维整数
+  分数的 JSON 对象。请求使用 `enable_thinking=false` 和 temperature=0。
 - `JUDGE_URL` 指定外部 Judge，`JUDGE_AUTOSTART=0` 使用配置中的地址。`JUDGE_MODEL`
   是服务模型名。托管模式可用 `JUDGE_MEMORY_GIB`、`JUDGE_MAX_MODEL_LEN` 和
   `JUDGE_CONCURRENCY` 覆盖 Judge 的预算、上下文上限和并发。

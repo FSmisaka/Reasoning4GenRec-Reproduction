@@ -1,7 +1,7 @@
 """LLM-as-a-Judge CoT 相似度 scorer(vLLM OpenAI 兼容接口, 异步批量)。
 
-judge_prompt.txt 让 judge 按 position / coverage / relation / profile 比较两条
-CoT，先写分类依据，再输出各维 0–4 相似度。sim = mean(score) / 4，diversity = 1 - sim。
+judge_prompt.txt 让 judge 按 position / relation / profile 比较两条 CoT，
+输出包含三维相似度分数的 JSON。sim = mean(score) / 4，diversity = 1 - sim。
 
 块(block)协议: judge 需要用户历史, 而 DiverBleu/NgramJaccard 的
 ``similarity(a, b)`` 只收文本。约定 a/b 为
@@ -20,9 +20,10 @@ from urllib.parse import urlsplit
 
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_prompt.txt")
 BLOCK_SEP = "\n<<COT>>\n"
-SCORE_KEYS = ("position", "coverage", "relation", "profile")
+SCORE_KEYS = ("position", "relation", "profile")
 _SCORES_HEADING = re.compile(r"^[ \t]*(?:\*\*)?Scores(?:\*\*)?(?:[ \t]*:|[ \t]*$)", re.I | re.M)
-_SCORE_OBJECT = re.compile(rf'\{{\s*["\']?(?:{"|".join(SCORE_KEYS)})["\']?\s*:')
+# Historical replies can start with coverage. Read only the active score keys.
+_SCORE_OBJECT = re.compile(rf'\{{\s*["\']?(?:{"|".join(SCORE_KEYS)}|coverage)["\']?\s*:')
 # 容忍缺引号、多余冒号或尾部截断。分数必须是完整的 0–4 数字。
 _KEY_RE = {
     k: re.compile(
@@ -42,7 +43,7 @@ def split_block(block: str) -> tuple:
 
 
 def parse_scores(text: str):
-    """从最后的评分对象提取四维分。正则兜底也只读取该对象。"""
+    """从最后的评分对象提取三维分。正则兜底也只读取该对象。"""
     section = _SCORES_HEADING.split(text or "")[-1]
     objects = list(_SCORE_OBJECT.finditer(section))
     if not objects:
@@ -113,7 +114,7 @@ class LLMJudge:
         base_url: OpenAI 兼容服务地址(vLLM serve)。
         model: served model 名。
         concurrency: 并发请求数上限。
-        temperature / max_tokens: judge 解码参数（输出分类依据和分数 JSON）。
+        temperature / max_tokens: judge 解码参数（输出分数 JSON）。
     """
 
     def __init__(

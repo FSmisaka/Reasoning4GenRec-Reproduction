@@ -22,7 +22,7 @@ from src.reward.interdiv.llmjudge import (  # noqa: E402
 )
 from src.reward.interdiv.reward import InterQueryDiversityAddon  # noqa: E402
 
-SCORE_KEYS = ("position", "coverage", "relation", "profile")
+SCORE_KEYS = ("position", "relation", "profile")
 GT = "<a_1><b_2><c_3>"
 
 
@@ -33,45 +33,46 @@ def _nested(scores):
 
 
 def test_parse_scores_nested_fenced_flat_clamped():
-    expected = dict(zip(SCORE_KEYS, (3, 2, 4, 1)))
+    expected = dict(zip(SCORE_KEYS, (2, 4, 1)))
     assert parse_scores(_nested(expected.values())) == expected
     assert parse_scores(f"Scores:\n```json\n{_nested(expected.values())}\n```") == expected
     assert parse_scores(json.dumps(expected)) == expected
-    assert parse_scores(_nested((9, -1, 2, 1))) == dict(zip(SCORE_KEYS, (4, 0, 2, 1)))
+    assert parse_scores(_nested((9, -1, 2))) == dict(zip(SCORE_KEYS, (4, 0, 2)))
     assert parse_scores('{"position": 2}') is None
     assert parse_scores('{"evidence": 4, "profile": 3, "decision": 3}') is None
     assert parse_scores('{"valid": false}') is None
-    assert parse_scores('{"position": 4, "coverage": 0.75, "relation": 1, "profile": 2}') is None
+    assert parse_scores('{"position": 4, "relation": 0.75, "profile": 2}') is None
+    assert parse_scores('{"coverage": 3, "position": 2, "relation": 4, "profile": 1}') == expected
     assert parse_scores("no json here") is None
 
 
 @pytest.mark.parametrize("heading", ["Scores\n", "Scores: ", "**Scores**\n", ""])
 def test_parse_scores_prefers_final_object(heading):
-    earlier = 'Coverage: 1/2 vs 1/3. Draft {"position": 0, "coverage": 0, "relation": 0, "profile": 0}'
-    expected = dict(zip(SCORE_KEYS, (4, 3, 1, 2)))
+    earlier = 'Draft {"position": 0, "relation": 0, "profile": 1}'
+    expected = dict(zip(SCORE_KEYS, (4, 1, 2)))
     assert parse_scores(f"{earlier}\n{heading}{json.dumps(expected)}") == expected
 
 
 @pytest.mark.parametrize("output", [
-    '{"position": 4, "coverage": 3, "relation": 1, "profile": 2, "note": "incomplete',
-    '{ position: 4, coverage: 3, relation: 1, profile: 2 }',
-    '{"position":": 4, "coverage": 3, "relation": 1, "profile": 2',
+    '{"position": 4, "relation": 1, "profile": 2, "note": "incomplete',
+    '{ position: 4, relation: 1, profile: 2 }',
+    '{"position":": 4, "relation": 1, "profile": 2',
 ])
 def test_parse_scores_regex_fallback(output):
-    assert parse_scores(f"Coverage: 1/2 vs 2/3.\nScores\n{output}") == dict(
-        zip(SCORE_KEYS, (4, 3, 1, 2))
+    assert parse_scores(f"Scores\n{output}") == dict(
+        zip(SCORE_KEYS, (4, 1, 2))
     )
 
 
 @pytest.mark.parametrize("output", [
     '',
-    '{"position": 4, "coverage": 3, "relation": 1}',
-    '{"position": 4, "coverage": 3, "relation": 1}\nprofile: 2',
-    '{"position": unknown, "coverage": 3, "relation": 1, "profile": 2}',
-    '{"position": 1/2, "coverage": 3, "relation": 1, "profile": 2}',
+    '{"position": 4, "relation": 1}',
+    '{"position": 4, "relation": 1}\nprofile: 2',
+    '{"position": unknown, "relation": 1, "profile": 2}',
+    '{"position": 1/2, "relation": 1, "profile": 2}',
 ])
 def test_parse_scores_requires_all_scores_in_final_object(output):
-    earlier = '{"position": 0, "coverage": 0, "relation": 0, "profile": 0}'
+    earlier = '{"position": 0, "relation": 0, "profile": 1}'
     assert parse_scores(f"Reasoning draft: {earlier}\nScores\n{output}") is None
 
 
@@ -86,6 +87,7 @@ def test_block_round_trip():
 
 def test_prompt_template_placeholders():
     judge = LLMJudge()
+    assert "coverage" not in judge.template.lower()
     for p in ("{{history_a}}", "{{cot_a}}", "{{history_b}}", "{{cot_b}}"):
         assert p in judge.template
 
@@ -121,10 +123,10 @@ def test_judge_similarity_and_diversity_from_scores():
     judge.judge_pairs = lambda pairs: [{k: 4 for k in SCORE_KEYS} for _ in pairs]
     assert judge.similarity(a, b) == pytest.approx(1.0)
     assert judge.diversity(a, b) == pytest.approx(0.0)
-    judge.judge_pairs = lambda pairs: [dict(zip(SCORE_KEYS, (4, 1, 2, 0))) for _ in pairs]
-    assert judge.similarity(a, b) == pytest.approx(7 / 16)
-    assert judge.diversity(a, b) == pytest.approx(9 / 16)
-    assert judge.diversities(a, [b, b]) == pytest.approx([9 / 16, 9 / 16])
+    judge.judge_pairs = lambda pairs: [dict(zip(SCORE_KEYS, (4, 1, 2))) for _ in pairs]
+    assert judge.similarity(a, b) == pytest.approx(7 / 12)
+    assert judge.diversity(a, b) == pytest.approx(5 / 12)
+    assert judge.diversities(a, [b, b]) == pytest.approx([5 / 12, 5 / 12])
 
 
 @pytest.mark.parametrize(("base_url", "local"), [
@@ -133,10 +135,9 @@ def test_judge_similarity_and_diversity_from_scores():
     ("http://[::1]:8000/v1", True),
     ("https://judge.example/v1", False),
 ])
-def test_judge_reads_visible_analysis_then_scores(monkeypatch, base_url, local):
-    scores = dict(zip(SCORE_KEYS, (4, 3, 1, 2)))
-    analysis = "Position: A Earlier only, B Earlier only.\nCoverage: 1/2 vs 2/3."
-    outputs = iter([f"{analysis}\nScores\n{json.dumps(scores)}", analysis])
+def test_judge_reads_score_only_reply(monkeypatch, base_url, local):
+    scores = dict(zip(SCORE_KEYS, (4, 1, 2)))
+    outputs = iter([json.dumps(scores), "Position: A Earlier only, B Earlier only."])
 
     class FakeClient:
         def __init__(self, **kwargs):

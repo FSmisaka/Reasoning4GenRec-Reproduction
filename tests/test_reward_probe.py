@@ -41,13 +41,13 @@ def query(index, cot_beams):
 def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path, monkeypatch):
     from src.reward.interdiv.llmjudge import LLMJudge, split_block
 
-    dimensions = ("position", "coverage", "relation", "profile")
+    dimensions = ("position", "relation", "profile")
     scores_by_mean = {
-        0: (0, 0, 0, 0),
-        1: (0, 1, 1, 2),
-        2: (4, 0, 1, 3),
-        3: (4, 3, 3, 2),
-        4: (4, 4, 4, 4),
+        0: (0, 0, 0),
+        1: (0, 1, 2),
+        2: (4, 1, 1),
+        3: (4, 3, 2),
+        4: (4, 4, 4),
     }
     monkeypatch.setenv("DATASET", "games")
     monkeypatch.setenv("SID_SET", "official")
@@ -103,7 +103,7 @@ def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path
             elif history.endswith("Game 3"):
                 score = {0: 0, 1: 2, 2: 4}[neighbor]
             self.last_parsed.append(ok)
-            results.append(dict(zip(dimensions, scores_by_mean[score] if ok else (2,) * 4)))
+            results.append(dict(zip(dimensions, scores_by_mean[score] if ok else (2,) * 3)))
         return results
 
     monkeypatch.setattr(LLMJudge, "judge_pairs", judge_pairs)
@@ -118,9 +118,8 @@ def test_llmjudge_probe_reports_raw_similarity_with_two_valid_neighbors(tmp_path
         "fallback_pair_count": 1,
         "counts": {
             "position": {"4": 14, "3": 0, "2": 0, "1": 0, "0": 2},
-            "coverage": {"4": 1, "3": 1, "2": 0, "1": 1, "0": 13},
             "relation": {"4": 1, "3": 1, "2": 0, "1": 13, "0": 1},
-            "profile": {"4": 1, "3": 12, "2": 2, "1": 0, "0": 1},
+            "profile": {"4": 1, "3": 0, "2": 2, "1": 12, "0": 1},
         },
     }
     summary = report["reward_specific"]["neighbor_similarity"]
@@ -265,8 +264,8 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
             index = len(expected)
             parsed = index % 4 == 0
             raw = f"Reply {index}\n" + (
-                '{"position": 4, "coverage": 4, "relation": 4, "profile": 4}'
-                if parsed else '{"position": 4, "coverage":'
+                '{"position": 4, "relation": 4, "profile": 4}'
+                if parsed else '{"position": 4, "relation":'
             )
             reason = "stop" if parsed else "length"
             tokens = None if index % 10 == 0 else (35 if parsed else 320)
