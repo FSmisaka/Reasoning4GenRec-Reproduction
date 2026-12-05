@@ -73,7 +73,6 @@ CONFIG = {
             "advantage_epsilon": 1e-8,
             "seed": 42,
             "limit": None,
-            "save_freq": 100,  # Optimizer steps.
             # Per worker. Reduce these for lower-memory devices.
             "rollout_batch_size": 8,
             "forward_batch_size": 4,

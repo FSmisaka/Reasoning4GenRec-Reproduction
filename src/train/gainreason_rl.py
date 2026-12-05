@@ -30,7 +30,7 @@ from src.models.gainreason import (
 from src.models.gainreason_protocol import reasoning_protocol
 from src.reward.sid_rewards.base import extract_solution
 from src.train.common import pick_device, resolve_category, set_seed
-from src.train.gainreason_metrics import rollout_metrics
+from src.train.gainreason_metrics import training_metrics
 
 SENTENCE_END = re.compile(r"""[.!?。！？]+["'”’)]*(?:\s*</Step>)?(?=\s|<|$)""")
 
@@ -257,44 +257,6 @@ def collect_rollouts(policy, tokenizer, examples, protocol, cfg):
     return groups
 
 
-def training_metrics(trajectories, loss_terms, pgru_weight):
-    """Summarize the sampled PG and actual optimizer losses across all ranks."""
-    gains = torch.cat([trajectory.sentence_gains for trajectory in trajectories])
-    trajectory_gains = torch.stack([trajectory.sentence_gains.sum() for trajectory in trajectories])
-    weights = torch.stack([trajectory.utilization_weight for trajectory in trajectories])
-    totals = torch.cat((
-        loss_terms * len(trajectories),
-        torch.stack((
-            trajectory_gains.sum(), weights.sum(), (weights > 0).sum(), gains.sum(), (gains > 0).sum(),
-            gains.new_tensor(gains.numel()), gains.new_tensor(len(trajectories)),
-            gains.new_tensor(sum(len(trajectory.rollout.reasoning) for trajectory in trajectories)),
-        )),
-    ))
-    extremes = torch.stack((trajectory_gains.max(), -trajectory_gains.min()))
-    if dist.is_initialized():
-        dist.all_reduce(totals, op=dist.ReduceOp.SUM)
-        dist.all_reduce(extremes, op=dist.ReduceOp.MAX)
-    pgro, pgru, net_gain, weight_sum, active, gain_sum, positive, n_sentences, n_rollouts, n_tokens = totals.tolist()
-    max_gain, neg_min_gain = extremes.tolist()
-    pgro, pgru = pgro / n_rollouts, pgru / n_rollouts
-    return {
-        "loss": pgro + pgru_weight * pgru,
-        "pgro_loss": pgro,
-        "pgru_loss": pgru,
-        "pgru_weight": pgru_weight,
-        "pgru_utilization_mean": weight_sum / n_rollouts,
-        "pgru_active_rate": active / n_rollouts,
-        "total_reward_type": "trajectory_net_predictive_gain",
-        "critic/total_rewards/mean": net_gain / n_rollouts,
-        "critic/total_rewards/max": max_gain,
-        "critic/total_rewards/min": -neg_min_gain,
-        "n_reasoning_sentences": int(n_sentences),
-        "reasoning_tokens_mean": n_tokens / n_rollouts,
-        "pg_sentence_mean": gain_sum / n_sentences if n_sentences else 0.0,
-        "pg_positive_sentence_rate": positive / n_sentences if n_sentences else 0.0,
-    }
-
-
 def _save_checkpoint(model, tokenizer, destination):
     # Publish the model and tokenizer together after both writes succeed.
     with TemporaryDirectory(dir=destination.parent, prefix=f".{destination.name}-") as directory:
@@ -332,22 +294,19 @@ def train(category, config=None):
         raise ValueError("Stage 3 temperature、pgru_width 和 advantage_epsilon 必须大于 0")
     if not 0 <= cfg["clip_epsilon"] < 1 or cfg["pgru_weight"] < 0:
         raise ValueError("Stage 3 clip_epsilon 必须在 [0, 1) 内，pgru_weight 必须非负")
-    save_freq = cfg.get("save_freq", 100)
-    if type(save_freq) is not int or save_freq < 1:
-        raise ValueError("training.rl.save_freq 必须为正整数")
     if torch.cuda.is_available():
         torch.cuda.set_device(local_rank)
     device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else pick_device())
     if world_size > 1:
         dist.init_process_group(backend="nccl")
     try:
-        _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq)
+        _train(category, config, cfg, data_cfg, device, rank, world_size)
     finally:
         if world_size > 1:
             dist.destroy_process_group()
 
 
-def _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq):
+def _train(category, config, cfg, data_cfg, device, rank, world_size):
     set_seed(cfg["seed"] + rank)
     output_dir = config["training"]["output_dir"]
     source = os.environ.get("MODEL") or checkpoint_path(category, "activation", output_dir=output_dir)
@@ -359,6 +318,7 @@ def _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq)
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     compute_dtype = resolve_dtype(config["model"]["dtype"])
     protocol = reasoning_protocol(tokenizer, model)
+    wrapped_answers = protocol.name == "gainreason"
     policy = GainReasonPolicy(
         model, tokenizer.pad_token_id, protocol.answer_prefix, cfg["temperature"], protocol.newline,
     )
@@ -376,7 +336,6 @@ def _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq)
         if catalog.get(row.target_item_id) != row.target:
             raise ValueError(f"训练目标物品 {row.target_item_id} 的 SID 与当前索引不一致")
     examples = [(protocol.prompt_ids(tokenizer, row.history), sid_token_ids(tokenizer, row.target)) for row in data]
-    catalog_sids = set(catalog.values())
     sampler = DistributedSampler(examples, num_replicas=world_size, rank=rank, seed=cfg["seed"])
     batch_size = cfg["batch_size"] // world_size
     update_size = cfg["micro_batch_size"] // world_size * cfg["group_size"]
@@ -420,21 +379,17 @@ def _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq)
                 torch.nn.utils.clip_grad_norm_(learner.parameters(), cfg["max_grad_norm"], error_if_nonfinite=True)
                 optimizer.step()
                 step += 1
-                current_rollouts = [trajectory.rollout for trajectory in trajectories]
-                diagnostics = rollout_metrics(
-                    [rollout.response for rollout in current_rollouts],
-                    [
-                        rollout_answer(rollout.response, len(rollout.target), wrapped=protocol.name == "gainreason")
-                        for rollout in current_rollouts
-                    ],
-                    [tokenizer.convert_ids_to_tokens(rollout.target) for rollout in current_rollouts],
-                    cfg["group_size"], catalog_sids, device=device,
+                n_sid_unparsed = sum(
+                    rollout_answer(rollout.response, len(rollout.target), wrapped=wrapped_answers) is None
+                    for rollout in (trajectory.rollout for trajectory in trajectories)
                 )
-                objective = training_metrics(trajectories, loss_terms, cfg["pgru_weight"])
+                objective = training_metrics(
+                    trajectories, loss_terms, cfg["pgru_weight"], n_sid_unparsed=n_sid_unparsed,
+                )
                 if rank == 0:
                     record = {
-                        "epoch": epoch + 1, "step": step, "prompt_protocol": protocol.name,
-                        **diagnostics, **objective, "elapsed_s": round(perf_counter() - step_started, 3),
+                        "epoch": epoch + 1, "step": step,
+                        **objective, "elapsed_s": round(perf_counter() - step_started, 3),
                     }
                     history.append(record)
                     with metrics_path.open("w" if step == 1 else "a", encoding="utf-8") as output:
@@ -443,20 +398,20 @@ def _train(category, config, cfg, data_cfg, device, rank, world_size, save_freq)
                         f"GainReason epoch={epoch + 1} step={step} loss={record['loss']:.6f} "
                         f"sid_unparsed={record['sid_unparsed_rate']:.1%}", flush=True,
                     )
-                if step % save_freq == 0:
-                    if rank == 0:
-                        _save_checkpoint(model, tokenizer, run_dir / f"global_step_{step}")
-                    if world_size > 1:
-                        dist.barrier()
+        if rank == 0:
+            destination = (
+                checkpoint_path(category, stage, output_dir=output_dir)
+                if epoch + 1 == cfg["epochs"]
+                else run_dir / f"global_step_{step}"
+            )
+            _save_checkpoint(model, tokenizer, destination)
+        if world_size > 1:
+            dist.barrier()
     if rank == 0:
-        destination = checkpoint_path(category, stage, output_dir=output_dir)
-        _save_checkpoint(model, tokenizer, destination)
         with (run_dir / "training.json").open("w", encoding="utf-8") as output:
             json.dump({"config": config, "category": category, "source": str(source),
                        "prompt_protocol": protocol.name, "history": history},
                       output, ensure_ascii=False, indent=2)
-    if world_size > 1:
-        dist.barrier()
 
 
 if __name__ == "__main__":

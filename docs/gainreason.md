@@ -32,7 +32,7 @@ GainReason 用目标物品 Semantic ID（SID）的预测概率变化来训练推
 
 本仓库用 Transformers 和 PyTorch 实现这一阶段，默认沿用上述论文训练参数。全局 `batch_size=480` 和 `micro_batch_size=48` 都按 query 计数，每个完整采样批执行 10 次优化器更新。裁剪系数默认 `0.2`。计算 PG 时，分支的 `</think>` 与 SID 起始标记作为条件输入，分数只计入目标 SID 的内容 token。 [训练实现](../src/train/gainreason_rl.py) · [参数](../config/gainreason.py)
 
-共用 SIDReasoner Stage 2 时，打分分支在 `</think>` 后直接接 SID。训练采样会在相同长度预算内保留模型实际输出的答案，供现有 SIDReasoner 解析器统计。StepRule 正确性和组内 n-gram 多样性写入逐步指标，模型优化使用 PGRO 和 PGRU。 [运行与指标说明](../README.md#复用-sidreasoner-stage-2)
+共用 SIDReasoner Stage 2 时，打分分支在 `</think>` 后直接接 SID。训练采样会在相同长度预算内保留模型实际输出的答案，供现有 SIDReasoner 解析器统计失败率。逐步日志还记录预测增益和 PGRO/PGRU 相关统计。每个 epoch 完成后保存一份模型。 [运行与指标说明](../README.md#复用-sidreasoner-stage-2)
 
 ## 数据与评测协议
 

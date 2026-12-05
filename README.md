@@ -67,8 +67,8 @@ make industrial-gainreason-eval MODEL=runs/gainreason/Industrial_and_Scientific/
 ```
 
 各阶段的最终 checkpoint 保存在 `runs/gainreason/<Category>/<stage>/final_checkpoint/`。
-第三阶段还会每 100 个优化器 step 在同级目录写一个 `global_step_N/`。
-保存间隔由 `training.rl.save_freq` 控制。每份 checkpoint 包含模型和 tokenizer，可直接评测。
+第三阶段每完成一个 epoch 保存一次，前几轮写入同级的 `global_step_N/`，
+最后一轮写入 `final_checkpoint/`。每份 checkpoint 包含模型和 tokenizer，可直接评测。
 评测从测试集历史贪心生成一条推理，再用全目录 SID 约束束搜索，
 结果写入 `results/gainreason/<Category>/<stage>.json`，中途 checkpoint 的文件名加上
 `_global_step_N`。结果包含 HR/Recall 和 NDCG@5/10
@@ -82,7 +82,7 @@ make industrial-gainreason-eval MODEL=runs/gainreason/Industrial_and_Scientific/
 
 ```bash
 make games-gainreason-rl MODEL=runs/sidreasoner/Video_Games_stage2_activation/final_checkpoint
-make games-gainreason-eval MODEL=runs/gainreason/Video_Games/rl_sidreasoner/global_step_100
+make games-gainreason-eval MODEL=runs/gainreason/Video_Games/rl_sidreasoner/global_step_1024
 make games-gainreason-eval MODEL=runs/gainreason/Video_Games/rl_sidreasoner/final_checkpoint
 ```
 
@@ -91,12 +91,9 @@ RL 提示词，在 `</think>` 后直接预测 SID，使用与该 checkpoint 一�
 这一分支写入 `rl_sidreasoner/`，原 GainReason 三阶段分支写入 `rl/`。
 
 两个分支都在各自目录下写 `metrics.jsonl`，每次优化器更新记录一行，多卡全局汇总。
-`sid_unparsed_rate = n_sid_unparsed / n_rollouts` 使用 SIDReasoner 的解析器检查实际采样的响应，
-并单独报告目录合法率、首层和完整匹配率、CoT 闭合率和多样性覆盖率。
-正确性沿用 StepRule，多样性使用同一查询内可用 CoT 的 unigram Jaccard 距离，
-未能比较的轨迹按零计并记录覆盖率。这两项只用于诊断。
-`critic/total_rewards/*` 记录轨迹净 predictive gain 的统计。`pgro_loss` 和 `pgru_loss`
-记录实际优化的损失分量。采样的推理和答案共用 `training.rl.max_reasoning_tokens` 的长度预算。
+`sid_unparsed_rate = n_sid_unparsed / n_rollouts` 使用 SIDReasoner 的解析器检查实际采样的响应。
+其余字段涵盖 PGRO/PGRU 损失、句子与轨迹的预测增益、PGRU 权重、推理长度和更新耗时。
+采样的推理和答案共用 `training.rl.max_reasoning_tokens` 的长度预算。
 
 # 3. SIDReasoner(KDD'26)
 
