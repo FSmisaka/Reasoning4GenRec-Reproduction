@@ -236,9 +236,24 @@ EOF
         -z "${JUDGE_URL:-}${judge_url_override}" && "${IQD_JURL}" == "http://localhost:8000/v1" ]]; then
     managed_judge=true
     judge_concurrency="${JUDGE_CONCURRENCY:-}"
+    judge_name="${JUDGE_MODEL:-}"
     if [[ -n "${judge_model_override}" ]]; then
-      IQD_JMODEL="${judge_model_override#*=}"
+      judge_name="${judge_model_override#*=}"
     fi
+    judge_selection=$("${PY}" - "${judge_name}" <<'EOF'
+import sys
+from config import load_config
+from src.reward.interdiv.judge_server import resolve_judge_model, training_profile
+
+name, path = resolve_judge_model(load_config("sidreasoner"), model_name=sys.argv[1] or None)
+print(name, path, training_profile(name, path), sep="\n")
+EOF
+)
+    {
+        IFS= read -r IQD_JMODEL
+        IFS= read -r judge_model_path
+        IFS= read -r judge_profile
+    } <<< "${judge_selection}"
     if [[ -n "${judge_concurrency_override}" ]]; then
       judge_concurrency="${judge_concurrency_override#*=}"
       trainer_args=()
@@ -394,12 +409,16 @@ mkdir -p "$(dirname "${train_log}")"
 trainer_command=("${PY}" -m verl.trainer.main_ppo)
 memory_flags=()
 if [[ "${managed_judge}" == "true" ]]; then
-  judge_command=("${PY}" -m src.reward.interdiv.judge_server --model-name "${IQD_JMODEL}")
+  judge_command=("${PY}" -m src.reward.interdiv.judge_server
+                  --model-name "${IQD_JMODEL}" --model-path "${judge_model_path}")
   if [[ -n "${judge_concurrency}" ]]; then
     judge_command+=(--concurrency "${judge_concurrency}")
   fi
   trainer_command=("${judge_command[@]}" -- "${trainer_command[@]}")
   GPU_MEM_UTIL=0.35
+  if [[ "${judge_profile}" == "train-8b" ]]; then
+    GPU_MEM_UTIL=0.25
+  fi
   memory_flags=(
     actor_rollout_ref.actor.use_dynamic_bsz=True
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=8192

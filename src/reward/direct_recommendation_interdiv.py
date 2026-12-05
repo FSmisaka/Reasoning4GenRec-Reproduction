@@ -123,7 +123,7 @@ def build_diversity_addon(kwargs: dict):
         ngram_n=int(kwargs.get("ngram_n", 1)),
         combine=str(kwargs.get("combine", "add")),
         judge_base_url=str(kwargs.get("judge_base_url", "http://localhost:8000/v1")),
-        judge_model=str(kwargs.get("judge_model", "Qwen3-1.7B")),
+        judge_model=str(kwargs.get("judge_model", "Qwen3-8B")),
         judge_concurrency=int(kwargs.get("judge_concurrency", 32)),
         niche_dict_path=kwargs.get("niche_dict_path"),
         niche_lexstats_path=kwargs.get("niche_lexstats_path"),

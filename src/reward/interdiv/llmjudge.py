@@ -1,7 +1,7 @@
 """LLM-as-a-Judge CoT 相似度 scorer(vLLM OpenAI 兼容接口, 异步批量)。
 
-judge_prompt.txt 让 judge 按 position / relation / profile 比较两条 CoT，
-输出双方类型的 JSON。Python 查表后计算 sim = mean(score) / 4，diversity = 1 - sim。
+Judge 独立标注每条 CoT 的 position / relation / profile，同批复用分类。
+Python 对配对标签查表计算 sim = mean(score) / 4，diversity = 1 - sim。
 
 块(block)协议: judge 需要用户历史, 而 DiverBleu/NgramJaccard 的
 ``similarity(a, b)`` 只收文本。约定 a/b 为
@@ -9,19 +9,21 @@ judge_prompt.txt 让 judge 按 position / relation / profile 比较两条 CoT，
 切开历史与 CoT 再填模板。
 
 使用独立 Judge 时的启动命令（Make 入口默认托管本机服务，见 README）：
-    vllm serve ../Qwen3-1.7B --served-model-name Qwen3-1.7B --port 8000
+    vllm serve ../Qwen3-8B --served-model-name Qwen3-8B --port 8000
 """
 
 import asyncio
 import json
 import os
 import re
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from src.reward.interdiv.judge_scoring import FALLBACK_SCORE, SCORE_KEYS, TYPE_LABELS, score_type_pair
 
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_prompt.txt")
 BLOCK_SEP = "\n<<COT>>\n"
+_TEMPLATE_FIELD = re.compile(r"\{\{(history|cot)\}\}")
 _TYPE_OBJECT = re.compile(rf'\{{\s*"(?:{"|".join(SCORE_KEYS)})"\s*:')
 
 
@@ -34,8 +36,8 @@ def split_block(block: str) -> tuple:
     return history, cot
 
 
-def parse_types(text: str):
-    """Read both validated labels per dimension from the last classification object."""
+def parse_types(text: str) -> dict[str, str] | None:
+    """Read one validated label per dimension from the last classification object."""
     objects = list(_TYPE_OBJECT.finditer(text or ""))
     if not objects:
         return None
@@ -46,14 +48,19 @@ def parse_types(text: str):
 
     types = {}
     for dimension, allowed in TYPE_LABELS.items():
-        pair = obj.get(dimension)
-        if not isinstance(pair, dict):
+        label = obj.get(dimension)
+        if label not in allowed:
             return None
-        a_type, b_type = pair.get("a_type"), pair.get("b_type")
-        if a_type not in allowed or b_type not in allowed:
-            return None
-        types[dimension] = {"a_type": a_type, "b_type": b_type}
+        types[dimension] = label
     return types
+
+
+@dataclass(frozen=True, slots=True)
+class JudgeClassification:
+    types: dict[str, str] | None
+    raw_response: str | None = None
+    finish_reason: str | None = None
+    completion_tokens: int | None = None
 
 
 class HistoryLookup:
@@ -103,7 +110,7 @@ class LLMJudge:
     def __init__(
         self,
         base_url: str = "http://localhost:8000/v1",
-        model: str = "Qwen3-1.7B",
+        model: str = "Qwen3-8B",
         prompt_path: str = _PROMPT_PATH,
         concurrency: int = 32,
         temperature: float = 0.0,
@@ -118,15 +125,14 @@ class LLMJudge:
             self.template = f.read()
         self.n_calls = 0
         self.n_fallback = 0
-        # 最近一次 judge_pairs 的逐对原始输出/是否解析成功(与输入对一一对应)
-        self.last_raw = []
+        # 两端均解析成功的配对，与最近一次 judge_pairs 的输入对齐。
         self.last_parsed = []
         # 最近一次 similarities 使用的逐维分数，含训练回退分。
         self.last_scores = []
         # The probe can observe replies in input order, including failed parses.
         self.response_observer = None
 
-    async def _judge_async(self, pairs: list) -> list:
+    async def _classify_async(self, blocks: list[str]) -> list[JudgeClassification]:
         from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
         client_options = {}
@@ -137,15 +143,10 @@ class LLMJudge:
         sem = asyncio.Semaphore(self.concurrency)
         observe = self.response_observer
 
-        async def one(a: str, b: str):
-            ha, ca = split_block(a)
-            hb, cb = split_block(b)
-            prompt = (
-                self.template.replace("{{history_a}}", ha)
-                .replace("{{cot_a}}", ca)
-                .replace("{{history_b}}", hb)
-                .replace("{{cot_b}}", cb)
-            )
+        async def one(block: str) -> JudgeClassification:
+            history, cot = split_block(block)
+            fields = {"history": history, "cot": cot}
+            prompt = _TEMPLATE_FIELD.sub(lambda match: fields[match[1]], self.template)
             async with sem:
                 r = await client.chat.completions.create(
                     model=self.model,
@@ -157,32 +158,55 @@ class LLMJudge:
             self.n_calls += 1
             choice = r.choices[0]
             raw = choice.message.content
-            metadata = None
-            if observe is not None:
-                metadata = (
-                    getattr(choice, "finish_reason", None),
-                    getattr(getattr(r, "usage", None), "completion_tokens", None),
-                )
             types = parse_types(raw or "")
             if types is None:
                 self.n_fallback += 1
-                scores = dict.fromkeys(SCORE_KEYS, FALLBACK_SCORE)
-            else:
-                scores = {dimension: score_type_pair(dimension, **labels) for dimension, labels in types.items()}
-            return scores, types, raw, metadata
+            if observe is None:
+                return JudgeClassification(types)
+            return JudgeClassification(
+                types,
+                raw,
+                getattr(choice, "finish_reason", None),
+                getattr(getattr(r, "usage", None), "completion_tokens", None),
+            )
 
-        results = await asyncio.gather(*(one(a, b) for a, b in pairs))
-        await client.close()
-        self.last_raw = [raw or "" for _, _, raw, _ in results]
-        self.last_parsed = [types is not None for _, types, _, _ in results]
-        if observe is not None:
-            for pair, (scores, types, raw, metadata) in zip(pairs, results, strict=True):
-                observe(pair, raw, types, scores, *metadata)
-        return [scores for scores, _, _, _ in results]
+        try:
+            return await asyncio.gather(*(one(block) for block in blocks))
+        finally:
+            await client.close()
 
     def judge_pairs(self, pairs: list) -> list:
-        """逐对返回 {dim: 0..4}; 解析失败回退全 2(中性相似度 0.5)。"""
-        return asyncio.run(self._judge_async(list(pairs)))
+        """同批每条 (history, CoT) 只分类一次，两端类型查表得到逐维分数。"""
+        self.last_parsed = []
+        pairs = list(pairs)
+        if not pairs:
+            return []
+
+        blocks = list(dict.fromkeys(block for pair in pairs for block in pair))
+        responses = asyncio.run(self._classify_async(blocks))
+        by_block = dict(zip(blocks, responses, strict=True))
+        scores_by_pair = {}
+        results = []
+        observe = self.response_observer
+        for a, b in pairs:
+            pair = (a, b)
+            response_a, response_b = by_block[a], by_block[b]
+            types_a, types_b = response_a.types, response_b.types
+            parsed = types_a is not None and types_b is not None
+            if pair not in scores_by_pair:
+                if parsed:
+                    scores_by_pair[pair] = {
+                        dim: score_type_pair(dim, types_a[dim], types_b[dim])
+                        for dim in SCORE_KEYS
+                    }
+                else:
+                    scores_by_pair[pair] = dict.fromkeys(SCORE_KEYS, FALLBACK_SCORE)
+            scores = scores_by_pair[pair]
+            self.last_parsed.append(parsed)
+            results.append(scores)
+            if observe is not None:
+                observe(pair, response_a, response_b, scores)
+        return results
 
     def similarities(self, pairs: list) -> list:
         self.last_scores = self.judge_pairs(pairs)
@@ -195,5 +219,5 @@ class LLMJudge:
         return 1.0 - self.similarity(a, b)
 
     def diversities(self, target: str, refs: list) -> list:
-        """一条 rollout vs K 条 reference, 一次批量请求。"""
+        """一条 rollout vs K 条 reference，复用 rollout 的分类。"""
         return [1.0 - s for s in self.similarities([(target, r) for r in refs])]

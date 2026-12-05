@@ -36,9 +36,10 @@ R'_{q,i} = R_{q,i} + λ(t) * I_{q,i} * clip( γ^{T_{q,i}} * d(o_{q,i}), 0, σ )
   或 `niche`(小众物品多样性, 三个分量的设计见第 8 节):
   `sim(a,b) = |G_n(a)∩G_n(b)| / |G_n(a)∪G_n(b)|`(n-gram 集合 Jaccard,
   `ngram_n` 控阶数), `TD = 1 - sim`。`make <ds>-sidreasoner-rl-ngram`
-  即 Jaccard 版。`llmjudge` 由 Qwen3 比较双方 CoT 的引用位置（`position`）、
-  物品关系（`relation`）和偏好推断结构（`profile`）。Judge 输出每个维度的 A、B 类型，
-  Python 用 `src/reward/interdiv/judge_scoring.py` 查表计算分数，`sim = mean/4`。
+  即 Jaccard 版。`llmjudge` 默认用 Qwen3-8B 标注单条 CoT 的引用位置（`position`）、
+  物品关系（`relation`）和偏好推断结构（`profile`）。同一批次中相同的历史和 CoT
+  共享这组三个标签，Python 用 `src/reward/interdiv/judge_scoring.py` 在内存中查表得到
+  配对分数，`sim = mean/4`。
   提示词见 `src/reward/interdiv/judge_prompt.txt`，训练入口为
   `make <ds>-sidreasoner-rl-beam-llmjudge`。
 - `BLEU_sym(a,b) = (BLEU(ref=a,cand=b) + BLEU(ref=b,cand=a)) / 2`,
@@ -421,10 +422,13 @@ JSON 在 `summary.diversity`、`summary.correctness`、`summary.total` 下报告
   `rollouts` 为 `[]`，两个汇总均值为 `null`。
 - **LLM Judge 逐维分数分布**写入 `reward_specific.score_distribution`。`counts` 给出
   `position`、`relation`、`profile` 各维从 4 分到 0 分的逐对计数。
-  所有实际提交的对都计入 `submitted_pair_count`，包括只有一个有效邻居的 rollout 和
-  推荐未命中的候选。分数分布使用成功解析的 `parsed_pair_count` 个对。回退分单列在
-  `fallback_pair_count`，每维五个分档均保留。`reward_specific.judge_response_samples`
-  记录抽样的 `raw_response`、解析后的 `types` 和程序计算的 `scores`。
+  所有待打分的对都计入 `submitted_pair_count`，包括只有一个有效邻居的 rollout 和
+  推荐未命中的候选。`parsed_pair_count` 统计两端标签均解析成功的对，这些对进入分数分布。
+  其余对计入 `fallback_pair_count`，每维五个分档均保留。
+- **LLM Judge 分类请求**写入 `reward_specific.classification_requests`。分别统计单条
+  CoT 分类的请求数、解析成功数和失败数。`reward_specific.judge_response_samples` 抽样
+  至多 100 个配对，`a` 和 `b` 各自记录 CoT、历史、原始回复、解析后的类型和输出 token 数等信息，
+  `scores` 记录查表后的逐维分数。
 - **案例**以一条符合条件的候选 CoT 及其全部实际参考 CoT 为一组。若超过 100 组，
   按 `--case-seed` 等概率抽样 100 组。JSON 保留双方各自的 TD 和最终 reward、
   双方历史、参考的用户相似度与逐对 TD（该 reward 支持时）。LLM Judge 案例使用上述

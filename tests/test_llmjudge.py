@@ -25,11 +25,8 @@ from src.reward.interdiv.reward import InterQueryDiversityAddon  # noqa: E402
 
 SCORE_KEYS = ("position", "relation", "profile")
 GT = "<a_1><b_2><c_3>"
-TYPES = {
-    "position": {"a_type": "Both", "b_type": "Latest only"},
-    "relation": {"a_type": "None", "b_type": "Functional"},
-    "profile": {"a_type": "Single", "b_type": "Joint"},
-}
+TYPES = {"position": "Both", "relation": "None", "profile": "Single"}
+OTHER_TYPES = {"position": "Latest only", "relation": "Functional", "profile": "Joint"}
 
 
 @pytest.mark.parametrize(("dimension", "a_type", "b_type", "score"), [
@@ -54,8 +51,8 @@ def test_score_type_pair(dimension, a_type, b_type, score):
     assert score_type_pair(dimension, b_type, a_type) == score
 
 
-def test_parse_types_nested_fenced_and_ignores_scores():
-    reply = json.dumps({dimension: {**labels, "score": 3} for dimension, labels in TYPES.items()})
+def test_parse_types_accepts_bare_and_fenced_json():
+    reply = json.dumps(TYPES)
     assert parse_types(reply) == TYPES
     assert parse_types(f"```json\n{reply}\n```") == TYPES
 
@@ -70,9 +67,10 @@ def test_parse_types_prefers_final_classification_object():
     '',
     '{"position": 4, "relation": 1, "profile": 2}',
     json.dumps(TYPES)[:-1],
-    json.dumps({**TYPES, "profile": {"a_type": "Single"}}),
-    json.dumps({**TYPES, "profile": {"a_type": "Commonality", "b_type": "Joint"}}),
-    json.dumps({**TYPES, "relation": {"a_type": None, "b_type": "Functional"}}),
+    json.dumps({"position": "Both", "relation": "None"}),
+    json.dumps({**TYPES, "profile": "Commonality"}),
+    json.dumps({**TYPES, "relation": None}),
+    json.dumps({dim: {"a_type": label, "b_type": label} for dim, label in TYPES.items()}),
 ])
 def test_parse_types_requires_a_complete_valid_classification(output):
     assert parse_types(output) is None
@@ -90,13 +88,13 @@ def test_block_round_trip():
 def test_prompt_template_placeholders():
     judge = LLMJudge()
     assert "coverage" not in judge.template.lower()
-    for p in ("{{history_a}}", "{{cot_a}}", "{{history_b}}", "{{cot_b}}"):
-        assert p in judge.template
+    assert judge.template.count("{{history}}") == 1
+    assert judge.template.count("{{cot}}") == 1
 
 
 def test_prompt_output_requests_only_types():
     output = LLMJudge().template.split("## Output", 1)[1].split("## Input", 1)[0]
-    assert "a_type" in output and "b_type" in output
+    assert "one label string" in output
     assert "score" not in output.lower()
     assert parse_types(output) is None
 
@@ -141,10 +139,13 @@ def test_judge_similarity_and_diversity_from_scores():
 ])
 def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_url, local):
     scores = dict(zip(SCORE_KEYS, (2, 4, 1)))
-    outputs = iter([
-        json.dumps({dimension: {**labels, "score": 3} for dimension, labels in TYPES.items()}),
-        json.dumps({**TYPES, "profile": {"a_type": "Unknown", "b_type": "Joint"}}),
-    ])
+    fallback = dict.fromkeys(SCORE_KEYS, 2)
+    requests = []
+    replies = {
+        "First game": TYPES,
+        "Other game": OTHER_TYPES,
+        "Invalid label game": {**TYPES, "profile": "Unknown"},
+    }
 
     class FakeClient:
         def __init__(self, **kwargs):
@@ -156,9 +157,17 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
             self.chat = SimpleNamespace(completions=self)
 
         async def create(self, **request):
+            assert request["model"] == "Qwen3-8B"
             assert request["max_tokens"] > 64
-            content = next(outputs)
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+            prompt = request["messages"][0]["content"]
+            assert prompt.count("<USER_HISTORY>") == prompt.count("<COT>") == 1
+            game = next(game for game in replies if f"- {game}\n" in prompt)
+            requests.append(game)
+            choice = SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(replies[game])),
+                finish_reason="stop",
+            )
+            return SimpleNamespace(choices=[choice], usage=SimpleNamespace(completion_tokens=29))
 
         async def close(self):
             pass
@@ -167,10 +176,28 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
         AsyncOpenAI=FakeClient, DefaultAsyncHttpxClient=SimpleNamespace,
     ))
     judge = LLMJudge(base_url=base_url)
-    trace = render_block([f"{GT} - Game"], "CoT")
-    assert judge.judge_pairs([(trace, trace), (trace, trace)]) == [scores, dict.fromkeys(SCORE_KEYS, 2)]
-    assert judge.last_parsed == [True, False]
+    a, b, c = [render_block([f"{GT} - {game}"], "Same CoT") for game in replies]
+    pairs = [(a, b), (a, c), (b, a), (a, b), (c, b)]
+    observed = []
+    judge.response_observer = lambda *args: observed.append(args)
+
+    assert judge.similarities(pairs) == pytest.approx([7 / 12, 0.5, 7 / 12, 7 / 12, 0.5])
+    assert judge.last_scores == [scores, fallback, scores, scores, fallback]
+    assert judge.last_parsed == [True, False, True, True, False]
+    assert sorted(requests) == sorted(replies)
+    assert judge.n_calls == 3
     assert judge.n_fallback == 1
+    _, a_reply, b_reply, _ = observed[0]
+    assert observed[1][1] is a_reply
+    assert observed[2][1] is b_reply
+    assert observed[1][2].types is None
+    assert a_reply.types == TYPES
+    assert json.loads(a_reply.raw_response) == TYPES
+    assert (a_reply.finish_reason, a_reply.completion_tokens) == ("stop", 29)
+
+    assert judge.similarities([]) == []
+    assert judge.last_parsed == judge.last_scores == []
+    assert judge.n_calls == 3
 
 
 def _resp(cot, answer):

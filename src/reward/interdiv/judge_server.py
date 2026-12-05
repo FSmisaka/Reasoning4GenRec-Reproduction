@@ -17,8 +17,34 @@ from urllib.request import ProxyHandler, build_opener
 from config import load_config
 
 DEFAULT_JUDGE_URL = "http://localhost:8000/v1"
-# GiB budget, maximum context, maximum concurrent Judge sequences.
-_PROFILES = {"probe": (40.0, 4096, 64), "train": (14.0, 16384, 16)}
+# GiB budget, maximum context, concurrent sequences, batched tokens.
+_PROFILES = {
+    "probe": (40.0, 4096, 64, 8192),
+    "train": (14.0, 16384, 16, 8192),
+    "train-8b": (22.0, 4096, 16, 4096),
+}
+
+
+def resolve_judge_model(config, *, model_name=None, model_path=None):
+    """Choose the served alias and local checkpoint independently of the actor."""
+    checkpoint = model_path or os.environ.get("JUDGE_MODEL_PATH")
+    if checkpoint:
+        path = Path(checkpoint).expanduser()
+        return model_name or path.name or path.resolve().name, path
+
+    judge_config = config["rl"].get("inter_query_diversity", {})
+    configured_name = judge_config.get("judge_model", "Qwen3-1.7B")
+    model_name = model_name or configured_name
+    checkpoint = judge_config.get("judge_model_path")
+    if not checkpoint or (model_name == "Qwen3-1.7B" and model_name != configured_name):
+        checkpoint = config["model"]["base_model"]
+    return model_name, Path(checkpoint).expanduser()
+
+
+def training_profile(model_name, model_path):
+    if "Qwen3-8B" in (model_name, model_path.name, model_path.resolve().name):
+        return "train-8b"
+    return "train"
 
 
 def _select_gpu():
@@ -84,9 +110,11 @@ def _stop_server(server):
 @contextmanager
 def local_judge(*, profile, model_name, concurrency=None, model_path=None):
     """Yield the managed Judge URL and request concurrency until the caller finishes."""
-    budget, context, default_concurrency = _PROFILES[profile]
-    path = Path(model_path or os.environ.get("JUDGE_MODEL_PATH") or
-                load_config("sidreasoner")["model"]["base_model"]).expanduser().resolve()
+    budget, context, default_concurrency, batched_tokens = _PROFILES[profile]
+    _, checkpoint = resolve_judge_model(
+        load_config("sidreasoner"), model_name=model_name, model_path=model_path,
+    )
+    path = checkpoint.resolve()
     if not path.is_dir():
         raise ValueError(f"找不到 Judge 模型目录 {path}，请设置 JUDGE_MODEL_PATH。")
 
@@ -110,7 +138,8 @@ def local_judge(*, profile, model_name, concurrency=None, model_path=None):
         "--tensor-parallel-size", "1", "--dtype", "bfloat16", "--enforce-eager",
         "--gpu-memory-utilization", f"{budget / total_gib:.8f}",
         "--max-model-len", str(context), "--max-num-seqs", str(concurrency),
-        "--enable-prefix-caching", "--enable-chunked-prefill", "--max-num-batched-tokens", "8192",
+        "--enable-prefix-caching", "--enable-chunked-prefill",
+        "--max-num-batched-tokens", str(batched_tokens),
         "--disable-log-requests",
     ]
     env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": gpu, "VLLM_USE_V1": "0"}
@@ -135,6 +164,7 @@ def local_judge(*, profile, model_name, concurrency=None, model_path=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run one Stage 3 trainer with a local Judge.")
     parser.add_argument("--model-name", required=True)
+    parser.add_argument("--model-path", type=Path)
     parser.add_argument("--concurrency", type=int)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -142,9 +172,13 @@ def main(argv=None):
     if not command or not os.environ.get("CUDA_VISIBLE_DEVICES"):
         parser.error("需要提供训练命令和单卡 CUDA_VISIBLE_DEVICES。")
 
-    with local_judge(profile="train", model_name=args.model_name, concurrency=args.concurrency) as (
-        base_url, concurrency,
-    ):
+    model_name, model_path = resolve_judge_model(
+        load_config("sidreasoner"), model_name=args.model_name, model_path=args.model_path,
+    )
+    with local_judge(
+        profile=training_profile(model_name, model_path), model_name=model_name,
+        concurrency=args.concurrency, model_path=model_path,
+    ) as (base_url, concurrency):
         prefix = "+custom_reward_function.reward_kwargs."
         command += [f"{prefix}judge_base_url={base_url}", f"{prefix}judge_concurrency={concurrency}"]
         env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "VLLM_USE_V1": "0"}

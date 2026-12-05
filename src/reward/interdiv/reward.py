@@ -81,7 +81,7 @@ class InterQueryDiversityAddon:
         ngram_n: int = 1,
         combine: str = "add",
         judge_base_url: str = "http://localhost:8000/v1",
-        judge_model: str = "Qwen3-1.7B",
+        judge_model: str = "Qwen3-8B",
         judge_concurrency: int = 32,
         niche_dict_path: str = None,
         niche_lexstats_path: str = None,
@@ -112,8 +112,8 @@ class InterQueryDiversityAddon:
         similarity: 多样性度量。"bleu" = SymBLEU(DIVER 官方口径, 含
             bleu_smoothing 选项); "ngram_jaccard" = 1 - n-gram 集合
             Jaccard(|G_n(a)∩G_n(b)| / |G_n(a)∪G_n(b)|); "llmjudge" =
-            LLM-as-a-Judge 语义相似度(见 llmjudge.py, 需先起 vLLM 服务,
-            judge 可见双方用户历史); "hash" = 1 减跨 query 全量 rollout
+            LLM-as-a-Judge 语义相似度(见 llmjudge.py, 每条 CoT 用自己的
+            用户历史分类); "hash" = 1 减跨 query 全量 rollout
             的哈希词频向量平均余弦相似度。
         ngram_n: ngram_jaccard 的 n(默认 1)。
         judge_base_url / judge_model / judge_concurrency: llmjudge 的
@@ -485,13 +485,22 @@ class InterQueryDiversityAddon:
         valid_neighbor_counts = []
         refs_by_query = []
 
-        def judge_history(key, row_index):
-            if probe and "history" in rows[row_index]:
-                return [
-                    f"{item['sid']} - {item['title']}"
-                    for item in rows[row_index]["history"]
-                ]
-            return self.history.lines(*key)
+        judge_histories = {}
+        judge_blocks = {}
+
+        def judge_block(key, row_index):
+            if row_index not in judge_blocks:
+                if probe and "history" in rows[row_index]:
+                    history = [
+                        f"{item['sid']} - {item['title']}"
+                        for item in rows[row_index]["history"]
+                    ]
+                else:
+                    if key not in judge_histories:
+                        judge_histories[key] = self.history.lines(*key)
+                    history = judge_histories[key]
+                judge_blocks[row_index] = render_block(history, cots[row_index])
+            return judge_blocks[row_index]
 
         for q_i in range(len(keys)):
             valid_refs: list = []
@@ -502,12 +511,7 @@ class InterQueryDiversityAddon:
                     continue
                 ref = references.get(nb)
                 if ref is not None:
-                    # llmjudge: 渲染成带邻居用户历史的块
-                    valid_refs.append(
-                        render_block(judge_history(keys[nb], ref), cots[ref])
-                        if llm
-                        else cots[ref]
-                    )
+                    valid_refs.append(judge_block(keys[nb], ref) if llm else cots[ref])
                     if probe:
                         details.append({
                             "row_index": ref,
@@ -568,21 +572,17 @@ class InterQueryDiversityAddon:
                 # 本 batch 无可评分 rollout: 清空统计, 避免记录上一批的旧值
                 self.scorer.last_stats = {}
         elif llm:
-            # 全 batch 的 (rollout, reference) 对一次性提交, 吃满 judge 并发
+            # 同批复用每个 rollout / reference 的分类，再为所有配对查表。
             jobs, pairs = [], []
             for q_i in range(len(keys)):
                 if not refs_by_query[q_i]:
                     continue
-                hist_lines = judge_history(keys[q_i], groups[keys[q_i]][0])
                 for r in groups[keys[q_i]]:
-                    cot = cots[r]
                     if not _usable(r):
                         continue
+                    block = judge_block(keys[q_i], r)
                     start = len(pairs)
-                    pairs.extend(
-                        (render_block(hist_lines, cot), ref)
-                        for ref in refs_by_query[q_i]
-                    )
+                    pairs.extend((block, ref) for ref in refs_by_query[q_i])
                     jobs.append((r, len(refs_by_query[q_i]), start))
             sims = self.scorer.similarities(pairs) if pairs else []
             for r, k, start in jobs:

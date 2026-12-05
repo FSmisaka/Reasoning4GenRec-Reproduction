@@ -37,11 +37,14 @@ def test_stop_server_kills_process_group_when_api_cannot_clean_up(monkeypatch, e
     assert shutdown.mock_calls[-2:] == [call.killpg(1234, signal.SIGKILL), call.server.wait()]
 
 
-@pytest.mark.parametrize(("profile", "fraction", "context", "slots"), [
-    ("probe", "0.50000000", "4096", 64),
-    ("train", "0.17500000", "16384", 16),
+@pytest.mark.parametrize(("profile", "fraction", "context", "slots", "batched_tokens"), [
+    ("probe", "0.50000000", "4096", 64, "8192"),
+    ("train", "0.17500000", "16384", 16, "8192"),
+    ("train-8b", "0.27500000", "4096", 16, "4096"),
 ])
-def test_local_judge_uses_single_gpu_and_cleans_up(monkeypatch, tmp_path, profile, fraction, context, slots):
+def test_local_judge_uses_single_gpu_and_cleans_up(
+    monkeypatch, tmp_path, profile, fraction, context, slots, batched_tokens,
+):
     for name in ("JUDGE_MODEL_PATH", "JUDGE_MEMORY_GIB", "JUDGE_MAX_MODEL_LEN"):
         monkeypatch.delenv(name, raising=False)
     events = []
@@ -54,6 +57,7 @@ def test_local_judge_uses_single_gpu_and_cleans_up(monkeypatch, tmp_path, profil
         assert command[command.index("--gpu-memory-utilization") + 1] == fraction
         assert command[command.index("--max-model-len") + 1] == context
         assert command[command.index("--max-num-seqs") + 1] == str(slots)
+        assert command[command.index("--max-num-batched-tokens") + 1] == batched_tokens
         assert env["CUDA_VISIBLE_DEVICES"] == "0" and env["VLLM_USE_V1"] == "0"
         assert start_new_session
         return server
@@ -75,12 +79,39 @@ def test_local_judge_uses_single_gpu_and_cleans_up(monkeypatch, tmp_path, profil
     assert events == ["ready", server]
 
 
-def test_training_supervisor_wires_ready_judge(monkeypatch):
+def test_judge_checkpoint_selection_preserves_model_overrides(monkeypatch, tmp_path):
+    actor = tmp_path / "actor"
+    default = tmp_path / "Qwen3-8B"
+    override = tmp_path / "comparison-judge"
+    explicit = tmp_path / "checkpoint path"
+    config = {
+        "model": {"base_model": actor},
+        "rl": {"inter_query_diversity": {"judge_model": "Qwen3-8B", "judge_model_path": default}},
+    }
+    monkeypatch.delenv("JUDGE_MODEL_PATH", raising=False)
+    resolve = judge_server.resolve_judge_model
+
+    assert resolve(config) == ("Qwen3-8B", default)
+    assert resolve(config, model_name="Qwen3-1.7B") == ("Qwen3-1.7B", actor)
+    assert resolve(config, model_name="custom-alias") == ("custom-alias", default)
+    monkeypatch.setenv("JUDGE_MODEL_PATH", str(override))
+    assert resolve(config) == ("comparison-judge", override)
+    assert resolve(config, model_name="custom-alias", model_path=explicit) == ("custom-alias", explicit)
+
+
+@pytest.mark.parametrize(("model_name", "checkpoint_name", "profile"), [
+    ("custom-alias", "Qwen3-8B", "train-8b"),
+    ("Qwen3-1.7B", "actor", "train"),
+])
+def test_training_supervisor_wires_ready_judge(monkeypatch, tmp_path, model_name, checkpoint_name, profile):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    checkpoint = tmp_path / checkpoint_name
 
     @contextmanager
     def serve(**kwargs):
-        assert kwargs == {"profile": "train", "model_name": "judge", "concurrency": 12}
+        assert kwargs == {
+            "profile": profile, "model_name": model_name, "model_path": checkpoint, "concurrency": 12,
+        }
         yield "http://127.0.0.1:18000/v1", 12
 
     def run(command, *, env, check):
@@ -96,5 +127,6 @@ def test_training_supervisor_wires_ready_judge(monkeypatch):
     monkeypatch.setattr(judge_server, "local_judge", serve)
     monkeypatch.setattr(judge_server.subprocess, "run", run)
     assert judge_server.main([
-        "--model-name", "judge", "--concurrency", "12", "--", "python", "-m", "verl.trainer.main_ppo",
+        "--model-name", model_name, "--model-path", str(checkpoint), "--concurrency", "12",
+        "--", "python", "-m", "verl.trainer.main_ppo",
     ]) == 3

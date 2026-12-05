@@ -347,9 +347,9 @@ make games-sidreasoner-think MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage
 
 ## LLM-Judge 多样性 reward
 
-Judge 结合双方用户历史，比较引用位置（`position`）、物品关系（`relation`）和
-偏好推断结构（`profile`）。每维相似度为 0–4 分，三个分数等权，`sim = mean/4`，
-`TD = 1 - sim`。
+Judge 结合一条 CoT 和对应的用户历史，标注引用位置（`position`）、物品关系
+（`relation`）和偏好推断结构（`profile`）。同一批次中相同的历史和 CoT 只分类一次。
+Python 在内存中查表得到每个配对的 0–4 分，`sim = mean/4`，`TD = 1 - sim`。
 
 ```bash
 # 1) 离线用户向量(若已生成可跳过)
@@ -359,27 +359,27 @@ make games-sidreasoner-user-embed
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rollout-cache
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe ARGS="--diversity llmjudge --correctness rollout-beam"
 
-# 用本地 Qwen3-8B 给同一份缓存打分，报告另存
+# 用同一模型对测试集的十分之一跑 mini-probe
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe-mini \
-  ARGS="--diversity llmjudge --correctness rollout-beam --judge-model-path ../Qwen3-8B --out results/reward_probe/Video_Games_llmjudge_8b_mini.json"
+  ARGS="--diversity llmjudge --correctness rollout-beam"
 
 # 3) 探针结束后运行 Stage 3 RL（Rollout-Beam x LLM-Judge 多样性）
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 ```
 
 - 探针和训练各自启动同卡 Judge，等模型就绪后再执行任务，结束时关闭服务。模型目录
-  默认取 `model.base_model`，可用 `JUDGE_MODEL_PATH` 指向本地基础模型。探针凭缓存计算
+  默认为 `../Qwen3-8B`，可用 `JUDGE_MODEL_PATH` 覆盖。探针凭缓存计算
   beam 正确性分和邻居，默认使用 CPU，GPU 上只加载 Judge。
-- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。Judge 输出 A、B 在三个维度上的
-  类型，Python 通过 `judge_scoring.py` 查表取分。请求使用 `enable_thinking=false` 和 temperature=0。
+- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。每个请求只输出一条 CoT 的
+  三个标签。请求使用 `enable_thinking=false` 和 temperature=0。
 - `JUDGE_URL` 指定外部 Judge，`JUDGE_AUTOSTART=0` 使用配置中的地址。`JUDGE_MODEL`
   是服务模型名。托管模式可用 `JUDGE_MEMORY_GIB`、`JUDGE_MAX_MODEL_LEN` 和
   `JUDGE_CONCURRENCY` 覆盖 Judge 的预算、上下文上限和并发。
-- `--judge-model-path` 适用于全量与 mini probe，本地 Judge 默认以目录名注册模型，
+- `--judge-model-path` 适用于全量与 mini probe，覆盖默认目录时用目录名作为默认服务模型名，
   报告在 `meta.settings.diversity.judge_model_path` 记录权重路径。
-- 类型缺失、非法或回复无法解析时按全维 2 分回退，日志 `judge_calls` / `judge_fallback`
-  记录调用量与回退量。离线探针对每条至少有两个成功评分邻居的 rollout 报告原始
-  Judge 相似度的均值和总体标准差。探针参数与 JSON 指标见
+- 任一端的分类解析失败时，该配对全维回退到 2 分。训练日志 `judge_calls` /
+  `judge_fallback` 统计分类请求及解析失败数。探针另报逐对分数分布，以及每条至少有两个
+  成功评分邻居的 rollout 的相似度均值和总体标准差。探针参数与 JSON 指标见
   [离线 reward 探针](docs/sidreasoner_inter_query_diversity.md#7-离线-reward-探针)。
 
 ### A800 80 GiB 的单卡起步预算
@@ -387,15 +387,13 @@ CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 | 阶段 | Judge 预算 | Judge 上下文 / 并发上限 | Stage 3 显存参数 |
 | --- | ---: | --- | --- |
 | 已有缓存的离线探针 | 40 GiB | 4,096 / 64 | — |
-| Stage 3 训练 | 14 GiB | 16,384 / 16 | rollout 预算 0.35（28 GiB）、最多 96 条活动序列，actor / old log-prob / ref 每个 micro-batch 最多 8,192 tokens |
+| Stage 3 训练 | 22 GiB | 4,096 / 16 | rollout 预算 0.25（20 GiB）、最多 96 条活动序列，actor / old log-prob / ref 每个 micro-batch 最多 8,192 tokens |
 
-Stage 3 保留每批 256 个 query、每个 query 16 条 rollout。Qwen3-1.7B Judge 的 BF16
-权重约 3.205 GiB，KV cache 每 token 112 KiB。探针的 64 条满长请求合计需要
-28 GiB KV，加权重后约 31.21 GiB，剩余预算用于 CUDA 和推理工作区。训练为长 CoT
-保留 16,384 的单请求上限，16 路并发共享同一 KV 池。
+Stage 3 保留每批 256 个 query、每个 query 16 条 rollout。Qwen3-8B Judge 的 BF16
+权重约 15.26 GiB。并发是活动序列上限，实际可同时处理的序列数取决于请求长度与可用 KV cache。
 
-训练的 FP32 actor 权重、梯度和 AdamW 两份状态约 25.65 GiB。将其与 14 GiB Judge
-和 28 GiB rollout 预算相加，按 79.25 GiB 空闲量计算留出约 11.60 GiB。这个差额用于
+训练的 FP32 actor 权重、梯度和 AdamW 两份状态约 25.65 GiB。将其与 22 GiB Judge
+和 20 GiB rollout 预算相加，按 79.25 GiB 空闲量计算留出约 11.60 GiB。这个差额用于
 训练激活、权重同步和运行时工作区等开销。训练 rollout 结束后会休眠并释放显存，实际高水位
 需在目标节点跑完一次真实 optimizer update 后确认。
 

@@ -246,14 +246,15 @@ CONFIG: Dict[str, Any] = {
             # similarity: 多样性度量。bleu = SymBLEU(DIVER 官方口径, 受
             #   bleu_smoothing 影响); ngram_jaccard = 1 - |G_n(a)∩G_n(b)| /
             #   |G_n(a)∪G_n(b)|(n-gram 集合 Jaccard); llmjudge = LLM-as-a-Judge
-            #   语义相似度(逐维 0-4, judge 可见双方用户历史); hash = 1 减跨 query
+            #   语义相似度(逐条 CoT 分类后逐维查表取 0-4 分); hash = 1 减跨 query
             #   全量 rollout 的哈希词频向量平均余弦相似度。INTER_DIV_METRIC 可覆盖。
             "similarity": "bleu",
             "ngram_n": 1,                   # ngram_jaccard 的 n 阶数
             # ---- 以下仅 llmjudge 使用（默认地址在 Make 入口启用单卡托管，见 README） ----
             "judge_base_url": "http://localhost:8000/v1",
-            "judge_model": "Qwen3-1.7B",   # vllm serve ../Qwen3-1.7B --served-model-name Qwen3-1.7B
-            "judge_concurrency": 32,        # judge 并发请求上限
+            "judge_model": "Qwen3-8B",      # vLLM 服务模型名
+            "judge_model_path": "../Qwen3-8B",  # 托管 Judge 权重目录，相对于仓库根目录
+            "judge_concurrency": 32,        # 外部 Judge 默认并发上限
             # ---- 以下仅 similarity="niche" 使用(离线产物:
             # make <dataset>-sidreasoner-niche-data,
             # 产物 data/raw/Amazon/niche/<Category>/) ----

@@ -42,8 +42,10 @@ class JudgeResponseSampler:
         self.rng = random.Random(seed)
         self.seen = 0
         self.samples = []
+        self.submitted_count = 0
+        self.fallback_count = 0
 
-    def add(self, pair, raw, types, scores, finish_reason, completion_tokens):
+    def add(self, pair, response_a, response_b, scores):
         self.seen += 1
         slot = len(self.samples)
         if slot == JUDGE_RESPONSE_SAMPLE_LIMIT:
@@ -51,18 +53,20 @@ class JudgeResponseSampler:
             if slot >= JUDGE_RESPONSE_SAMPLE_LIMIT:
                 return
 
-        history_a, cot_a = split_block(pair[0])
-        history_b, cot_b = split_block(pair[1])
         sample = {
-            "a": {"history": history_a, "cot": cot_a},
-            "b": {"history": history_b, "cot": cot_b},
-            "raw_response": raw,
-            "finish_reason": finish_reason,
-            "completion_tokens": completion_tokens,
-            "parsed": types is not None,
-            "types": types,
+            "parsed": response_a.types is not None and response_b.types is not None,
             "scores": scores,
         }
+        for side, block, response in zip(("a", "b"), pair, (response_a, response_b), strict=True):
+            history, cot = split_block(block)
+            sample[side] = {
+                "history": history,
+                "cot": cot,
+                "raw_response": response.raw_response,
+                "finish_reason": response.finish_reason,
+                "completion_tokens": response.completion_tokens,
+                "types": response.types,
+            }
         if slot == len(self.samples):
             self.samples.append(sample)
         else:
@@ -99,7 +103,7 @@ def _probe_judge_options(args, cfg, overrides):
     if args.diversity != "llmjudge":
         return None
 
-    from src.reward.interdiv.judge_server import DEFAULT_JUDGE_URL
+    from src.reward.interdiv.judge_server import DEFAULT_JUDGE_URL, resolve_judge_model
 
     judge_cfg = cfg["rl"].get("inter_query_diversity", {})
     autostart_default = "1" if args.judge_model_path is not None else "0"
@@ -110,17 +114,14 @@ def _probe_judge_options(args, cfg, overrides):
     ):
         return None
 
-    checkpoint = args.judge_model_path or os.environ.get("JUDGE_MODEL_PATH")
-    model_path = checkpoint or cfg.get("model", {}).get("base_model")
-    default_name = judge_cfg.get("judge_model", "Qwen3-1.7B")
-    if args.judge_model_path is not None:
-        checkpoint_path = args.judge_model_path.expanduser()
-        default_name = checkpoint_path.name or checkpoint_path.resolve().name or default_name
+    model_name, model_path = resolve_judge_model(
+        cfg, model_name=overrides.get("judge_model"), model_path=args.judge_model_path,
+    )
     return {
         "profile": "probe",
-        "model_name": str(overrides.get("judge_model", default_name)),
+        "model_name": model_name,
         "concurrency": overrides.get("judge_concurrency"),
-        "model_path": str(model_path) if model_path else None,
+        "model_path": str(model_path),
     }
 
 
@@ -248,7 +249,11 @@ def configure_reward(cfg, category, meta, args, *, overrides=None, judge_respons
                     **result, "base_reward": base, "intrinsic": intrinsic, "score": base + intrinsic,
                 })
             return combined
-        return addon.compute_batch(rows, base_rewards, trainer_step=args.shaping_step, probe=True)
+        results = addon.compute_batch(rows, base_rewards, trainer_step=args.shaping_step, probe=True)
+        if judge_responses is not None:
+            judge_responses.submitted_count = addon.scorer.n_calls
+            judge_responses.fallback_count = addon.scorer.n_fallback
+        return results
 
     return score, settings
 
@@ -668,7 +673,14 @@ def main(argv=None, cfg=None, *, select_batches=None):
                 parser.error("--out 需要使用与 rollout 缓存不同的路径。")
         report = analyze(batches, meta, score, reward, args.case_seed)
     if judge_responses is not None:
-        report["reward_specific"]["judge_response_samples"] = judge_responses.samples
+        report["reward_specific"].update({
+            "classification_requests": {
+                "submitted_count": judge_responses.submitted_count,
+                "parsed_count": judge_responses.submitted_count - judge_responses.fallback_count,
+                "fallback_count": judge_responses.fallback_count,
+            },
+            "judge_response_samples": judge_responses.samples,
+        })
     with atomic_output(out) as handle:
         json.dump({
             "meta": {
