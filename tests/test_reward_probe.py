@@ -166,7 +166,7 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     cache = tmp_path / "cache.jsonl"
     cache.write_text(json.dumps({"meta": {
         "cache_version": CACHE_VERSION, "category": "Video_Games", "sid_suffix": "",
-        "model": "unused", "rollout_n": 1, "sid_length": 3, "n_queries": 2,
+        "model": "unused", "rollout_n": 1, "sid_length": 3, "n_queries": 2, "batch_size": 2,
     }}) + "\n" + json.dumps({"queries": [
         query(i, [(SHARED, GT, [GT])]) for i in range(2)
     ]}) + "\n")
@@ -201,8 +201,8 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     args = ["--cache", str(cache), "--diversity", "llmjudge", "--correctness", "rollout-beam",
             "--out", str(tmp_path / "judge.json")]
 
-    def settings(extra=()):
-        out = main([*args, *extra], cfg)
+    def settings(extra=(), *, run=main):
+        out = run([*args, *extra], cfg)
         return json.loads(out.read_text())["meta"]["settings"]["diversity"]
 
     local = settings()
@@ -231,6 +231,19 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     assert large_judge["judge_model"] == "Qwen3-8B"
     assert large_judge["judge_model_path"] == str(checkpoint)
     assert large_judge["model_path"] == "unused"
+
+    stage1_path = "runs/sidreasoner/Video_Games_stage1_sft/final_checkpoint"
+    stage1 = settings(["--judge-stage1"], run=mini_main)
+    assert events[-2] == {"profile": "probe", "model_name": "SIDReasoner-Stage1",
+                          "concurrency": None, "model_path": stage1_path}
+    assert stage1["judge_model"] == "SIDReasoner-Stage1"
+    assert stage1["judge_model_path"].endswith(f"/{stage1_path}")
+    assert stage1["model_path"] == "unused"
+
+    cfg["training"] = {"sft": {"out": str(tmp_path / "custom-sft")}}
+    custom_sft = settings(["--judge-stage1", "--reward-kwargs", "judge_model=custom-stage1"])
+    assert custom_sft["judge_model_path"] == str(tmp_path / "custom-sft" / "final_checkpoint")
+    assert custom_sft["judge_model"] == "custom-stage1"
     events.clear()
 
     monkeypatch.setenv("JUDGE_URL", "http://judge.example:8000/v1")
@@ -251,6 +264,9 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
 
     with pytest.raises(SystemExit) as error:
         settings(["--judge-model-path", str(checkpoint)])
+    assert error.value.code == 2
+    with pytest.raises(SystemExit) as error:
+        settings(["--judge-stage1"])
     assert error.value.code == 2
     assert not events
 

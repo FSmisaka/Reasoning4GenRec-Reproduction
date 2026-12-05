@@ -274,6 +274,11 @@ EOF
   if [[ -z "${judge_model_override}" ]]; then
     judge_flags+=("+custom_reward_function.reward_kwargs.judge_model=${IQD_JMODEL}")
   fi
+  selected_judge_model="${judge_model_override#*=}"
+  if [[ "${IQD_SIM}" == "llmjudge" &&
+        "${selected_judge_model:-${IQD_JMODEL}}" == "SIDReasoner-Stage1" ]]; then
+    IQD_METRIC_SUFFIX="llmjudge_stage1"
+  fi
 
   # 合并方式: COMBINE(add|mul) 环境变量覆盖 config
   if [[ -n "${COMBINE:-}" ]]; then

@@ -365,6 +365,9 @@ CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe-mini \
 
 # 3) 探针结束后运行 Stage 3 RL（Rollout-Beam x LLM-Judge 多样性）
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
+
+# 让 Stage 3 使用 Stage 1 SFT checkpoint 作为 Judge
+CUDA_VISIBLE_DEVICES=0 JUDGE_MODEL=SIDReasoner-Stage1 make games-sidreasoner-rl-beam-llmjudge
 ```
 
 - 探针和训练各自启动同卡 Judge，等模型就绪后再执行任务，结束时关闭服务。模型目录
@@ -375,8 +378,16 @@ CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 - `JUDGE_URL` 指定外部 Judge，`JUDGE_AUTOSTART=0` 使用配置中的地址。`JUDGE_MODEL`
   是服务模型名。托管模式可用 `JUDGE_MEMORY_GIB`、`JUDGE_MAX_MODEL_LEN` 和
   `JUDGE_CONCURRENCY` 覆盖 Judge 的预算、上下文上限和并发。
+- 托管训练中，`JUDGE_MODEL=SIDReasoner-Stage1` 按当前数据集及 SID 集选择 Stage 1 SFT
+  checkpoint。默认实验名以 `_rolloutbeam_llmjudge_stage1` 结尾，显式配置了
+  `rl.artifacts.experiment` 时使用该配置。
 - `--judge-model-path` 适用于全量与 mini probe，覆盖默认目录时用目录名作为默认服务模型名，
   报告在 `meta.settings.diversity.judge_model_path` 记录权重路径。
+- `--judge-stage1` 使用当前数据集及 SID 集对应的 Stage 1 SFT checkpoint。Games 对照实验可另存报告。
+  ```bash
+  CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe-mini \
+    ARGS="--diversity llmjudge --correctness rollout-beam --judge-stage1 --out results/reward_probe/Video_Games_stage2_test_rollout-beam_llmjudge_stage1_mini.json"
+  ```
 - 任一端的分类解析失败时，该配对全维回退到 2 分。训练日志 `judge_calls` /
   `judge_fallback` 统计分类请求及解析失败数。探针另报逐对分数分布，以及每条至少有两个
   成功评分邻居的 rollout 的相似度均值和总体标准差。探针参数与 JSON 指标见

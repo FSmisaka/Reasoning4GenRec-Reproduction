@@ -99,14 +99,25 @@ def _probe_reward_overrides(args):
     return overrides
 
 
-def _probe_judge_options(args, cfg, overrides):
+def _probe_judge_options(args, cfg, overrides, *, category, suffix):
     if args.diversity != "llmjudge":
         return None
 
-    from src.reward.interdiv.judge_server import DEFAULT_JUDGE_URL, resolve_judge_model
+    from src.reward.interdiv.judge_server import (
+        DEFAULT_JUDGE_URL,
+        STAGE1_JUDGE_MODEL,
+        resolve_judge_model,
+        stage1_judge_checkpoint,
+    )
 
     judge_cfg = cfg["rl"].get("inter_query_diversity", {})
-    autostart_default = "1" if args.judge_model_path is not None else "0"
+    model_path = args.judge_model_path
+    model_name = overrides.get("judge_model")
+    if args.judge_stage1:
+        model_path = stage1_judge_checkpoint(cfg, category=category, suffix=suffix)
+        model_name = model_name or STAGE1_JUDGE_MODEL
+
+    autostart_default = "1" if model_path is not None else "0"
     if (
         os.environ.get("JUDGE_AUTOSTART", autostart_default) != "1"
         or "judge_base_url" in overrides
@@ -115,7 +126,7 @@ def _probe_judge_options(args, cfg, overrides):
         return None
 
     model_name, model_path = resolve_judge_model(
-        cfg, model_name=overrides.get("judge_model"), model_path=args.judge_model_path,
+        cfg, model_name=model_name, model_path=model_path,
     )
     return {
         "profile": "probe",
@@ -613,7 +624,11 @@ def main(argv=None, cfg=None, *, select_batches=None):
     parser.add_argument("--reward-kwargs", action="append", default=[])
     parser.add_argument("--per-row", action="store_true")
     parser.add_argument("--case-seed", type=int, default=0)
-    parser.add_argument("--judge-model-path", type=Path, help="本地自动启动的 Judge 模型目录。")
+    local_judge_args = parser.add_mutually_exclusive_group()
+    local_judge_args.add_argument("--judge-model-path", type=Path, help="本地自动启动的 Judge 模型目录。")
+    local_judge_args.add_argument(
+        "--judge-stage1", action="store_true", help="使用当前数据集和 SID 集对应的 Stage 1 SFT checkpoint 作为本地 Judge。",
+    )
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     if args.diversity == "custom" and not args.reward_entry:
@@ -636,9 +651,10 @@ def main(argv=None, cfg=None, *, select_batches=None):
     if (args.out is not None or reward != "ngram") and cache.resolve() == out.resolve():
         parser.error("--out 需要使用与 rollout 缓存不同的路径。")
     overrides = _probe_reward_overrides(args)
-    judge_options = _probe_judge_options(args, cfg, overrides)
-    if args.judge_model_path is not None and judge_options is None:
-        parser.error("--judge-model-path 需要 --diversity llmjudge 并启用本地 Judge 自动启动。")
+    judge_options = _probe_judge_options(args, cfg, overrides, category=category, suffix=suffix)
+    if (args.judge_stage1 or args.judge_model_path is not None) and judge_options is None:
+        flag = "--judge-stage1" if args.judge_stage1 else "--judge-model-path"
+        parser.error(f"{flag} 需要 --diversity llmjudge 并启用本地 Judge 自动启动。")
     with cache.open(encoding="utf-8") as handle, ExitStack() as stack:
         generation = json.loads(handle.readline())["meta"]
         if (

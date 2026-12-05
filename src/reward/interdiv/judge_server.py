@@ -17,12 +17,19 @@ from urllib.request import ProxyHandler, build_opener
 from config import load_config
 
 DEFAULT_JUDGE_URL = "http://localhost:8000/v1"
+STAGE1_JUDGE_MODEL = "SIDReasoner-Stage1"
 # GiB budget, maximum context, concurrent sequences, batched tokens.
 _PROFILES = {
     "probe": (40.0, 4096, 64, 8192),
     "train": (14.0, 16384, 16, 8192),
     "train-8b": (22.0, 4096, 16, 4096),
 }
+
+
+def stage1_judge_checkpoint(config, *, category, suffix):
+    sft_out = config.get("training", {}).get("sft", {}).get("out")
+    output_dir = Path(sft_out or f"runs/sidreasoner/{category}_stage1_sft{suffix}")
+    return output_dir.expanduser() / "final_checkpoint"
 
 
 def resolve_judge_model(config, *, model_name=None, model_path=None):
@@ -35,6 +42,14 @@ def resolve_judge_model(config, *, model_name=None, model_path=None):
     judge_config = config["rl"].get("inter_query_diversity", {})
     configured_name = judge_config.get("judge_model", "Qwen3-1.7B")
     model_name = model_name or configured_name
+    if model_name == STAGE1_JUDGE_MODEL:
+        from src.data.sid_switch import sid_suffix
+        from src.train.common import resolve_category
+
+        data = config["data"]
+        return model_name, stage1_judge_checkpoint(
+            config, category=resolve_category(data), suffix=sid_suffix(data),
+        )
     checkpoint = judge_config.get("judge_model_path")
     if not checkpoint or (model_name == "Qwen3-1.7B" and model_name != configured_name):
         checkpoint = config["model"]["base_model"]

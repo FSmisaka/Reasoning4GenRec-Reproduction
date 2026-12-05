@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from pathlib import Path
 import signal
 import subprocess
 from types import SimpleNamespace
@@ -99,9 +100,30 @@ def test_judge_checkpoint_selection_preserves_model_overrides(monkeypatch, tmp_p
     assert resolve(config, model_name="custom-alias", model_path=explicit) == ("custom-alias", explicit)
 
 
+@pytest.mark.parametrize(("sid_set", "suffix"), [("official", ""), ("own", "_own")])
+def test_stage1_judge_checkpoint_uses_dataset_training_output(monkeypatch, tmp_path, sid_set, suffix):
+    monkeypatch.setenv("DATASET", "games")
+    monkeypatch.setenv("SID_SET", sid_set)
+    monkeypatch.delenv("JUDGE_MODEL_PATH", raising=False)
+    model = judge_server.STAGE1_JUDGE_MODEL
+    config = {
+        "data": {"categories": {"games": "Video_Games"}},
+        "rl": {"inter_query_diversity": {"judge_model": "Qwen3-8B", "judge_model_path": "../Qwen3-8B"}},
+    }
+    resolve = judge_server.resolve_judge_model
+    assert resolve(config, model_name=model) == (
+        model, Path(f"runs/sidreasoner/Video_Games_stage1_sft{suffix}/final_checkpoint"),
+    )
+    config["training"] = {"sft": {"out": tmp_path / "custom-sft"}}
+    assert resolve(config, model_name=model) == (model, tmp_path / "custom-sft" / "final_checkpoint")
+    explicit = tmp_path / "manual"
+    assert resolve(config, model_name=model, model_path=explicit) == (model, explicit)
+
+
 @pytest.mark.parametrize(("model_name", "checkpoint_name", "profile"), [
     ("custom-alias", "Qwen3-8B", "train-8b"),
     ("Qwen3-1.7B", "actor", "train"),
+    ("SIDReasoner-Stage1", "final_checkpoint", "train"),
 ])
 def test_training_supervisor_wires_ready_judge(monkeypatch, tmp_path, model_name, checkpoint_name, profile):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
