@@ -1,7 +1,7 @@
 """LLM-as-a-Judge CoT 相似度 scorer(vLLM OpenAI 兼容接口, 异步批量)。
 
 judge_prompt.txt 让 judge 按 position / relation / profile 比较两条 CoT，
-输出包含三维相似度分数的 JSON。sim = mean(score) / 4，diversity = 1 - sim。
+输出双方类型的 JSON。Python 查表后计算 sim = mean(score) / 4，diversity = 1 - sim。
 
 块(block)协议: judge 需要用户历史, 而 DiverBleu/NgramJaccard 的
 ``similarity(a, b)`` 只收文本。约定 a/b 为
@@ -18,19 +18,11 @@ import os
 import re
 from urllib.parse import urlsplit
 
+from src.reward.interdiv.judge_scoring import FALLBACK_SCORE, SCORE_KEYS, TYPE_LABELS, score_type_pair
+
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_prompt.txt")
 BLOCK_SEP = "\n<<COT>>\n"
-SCORE_KEYS = ("position", "relation", "profile")
-_SCORES_HEADING = re.compile(r"^[ \t]*(?:\*\*)?Scores(?:\*\*)?(?:[ \t]*:|[ \t]*$)", re.I | re.M)
-# Historical replies can start with coverage. Read only the active score keys.
-_SCORE_OBJECT = re.compile(rf'\{{\s*["\']?(?:{"|".join(SCORE_KEYS)}|coverage)["\']?\s*:')
-# 容忍缺引号、多余冒号或尾部截断。分数必须是完整的 0–4 数字。
-_KEY_RE = {
-    k: re.compile(
-        rf'(?:\{{|,)\s*["\']?{k}["\']?\s*:\s*["\']?:?\s*([0-4])(?=\s*["\']?\s*(?:[,}}]|$))'
-    )
-    for k in SCORE_KEYS
-}
+_TYPE_OBJECT = re.compile(rf'\{{\s*"(?:{"|".join(SCORE_KEYS)})"\s*:')
 
 
 def render_block(history_lines: list, cot: str) -> str:
@@ -42,35 +34,26 @@ def split_block(block: str) -> tuple:
     return history, cot
 
 
-def parse_scores(text: str):
-    """从最后的评分对象提取三维分。正则兜底也只读取该对象。"""
-    section = _SCORES_HEADING.split(text or "")[-1]
-    objects = list(_SCORE_OBJECT.finditer(section))
+def parse_types(text: str):
+    """Read both validated labels per dimension from the last classification object."""
+    objects = list(_TYPE_OBJECT.finditer(text or ""))
     if not objects:
         return None
-    scores_text = section[objects[-1].start():]
     try:
-        obj, _ = json.JSONDecoder().raw_decode(scores_text)
+        obj, _ = json.JSONDecoder().raw_decode(text[objects[-1].start():])
     except json.JSONDecodeError:
-        out = {}
-        for k in SCORE_KEYS:
-            m = _KEY_RE[k].search(scores_text)
-            if not m:
-                return None
-            out[k] = int(m.group(1))
-        return out
-
-    try:
-        out = {}
-        for k in SCORE_KEYS:
-            v = obj[k]
-            v = v["score"] if isinstance(v, dict) else v
-            if isinstance(v, bool) or (isinstance(v, float) and not v.is_integer()):
-                return None
-            out[k] = min(4, max(0, int(v)))
-        return out
-    except (KeyError, TypeError, ValueError, OverflowError):
         return None
+
+    types = {}
+    for dimension, allowed in TYPE_LABELS.items():
+        pair = obj.get(dimension)
+        if not isinstance(pair, dict):
+            return None
+        a_type, b_type = pair.get("a_type"), pair.get("b_type")
+        if a_type not in allowed or b_type not in allowed:
+            return None
+        types[dimension] = {"a_type": a_type, "b_type": b_type}
+    return types
 
 
 class HistoryLookup:
@@ -114,7 +97,7 @@ class LLMJudge:
         base_url: OpenAI 兼容服务地址(vLLM serve)。
         model: served model 名。
         concurrency: 并发请求数上限。
-        temperature / max_tokens: judge 解码参数（输出分数 JSON）。
+        temperature / max_tokens: judge 解码参数（输出类型 JSON）。
     """
 
     def __init__(
@@ -180,19 +163,21 @@ class LLMJudge:
                     getattr(choice, "finish_reason", None),
                     getattr(getattr(r, "usage", None), "completion_tokens", None),
                 )
-            scores = parse_scores(raw or "")
-            if scores is None:
+            types = parse_types(raw or "")
+            if types is None:
                 self.n_fallback += 1
-                return {k: 2 for k in SCORE_KEYS}, False, raw, metadata
-            return scores, True, raw, metadata
+                scores = dict.fromkeys(SCORE_KEYS, FALLBACK_SCORE)
+            else:
+                scores = {dimension: score_type_pair(dimension, **labels) for dimension, labels in types.items()}
+            return scores, types, raw, metadata
 
         results = await asyncio.gather(*(one(a, b) for a, b in pairs))
         await client.close()
         self.last_raw = [raw or "" for _, _, raw, _ in results]
-        self.last_parsed = [ok for _, ok, _, _ in results]
+        self.last_parsed = [types is not None for _, types, _, _ in results]
         if observe is not None:
-            for pair, (_, parsed, raw, metadata) in zip(pairs, results, strict=True):
-                observe(pair, raw, parsed, *metadata)
+            for pair, (scores, types, raw, metadata) in zip(pairs, results, strict=True):
+                observe(pair, raw, types, scores, *metadata)
         return [scores for scores, _, _, _ in results]
 
     def judge_pairs(self, pairs: list) -> list:

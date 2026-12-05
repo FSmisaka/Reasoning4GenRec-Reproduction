@@ -370,14 +370,14 @@ CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 - 探针和训练各自启动同卡 Judge，等模型就绪后再执行任务，结束时关闭服务。模型目录
   默认取 `model.base_model`，可用 `JUDGE_MODEL_PATH` 指向本地基础模型。探针凭缓存计算
   beam 正确性分和邻居，默认使用 CPU，GPU 上只加载 Judge。
-- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。Judge 输出一个包含三维整数
-  分数的 JSON 对象。请求使用 `enable_thinking=false` 和 temperature=0。
+- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。Judge 输出 A、B 在三个维度上的
+  类型，Python 通过 `judge_scoring.py` 查表取分。请求使用 `enable_thinking=false` 和 temperature=0。
 - `JUDGE_URL` 指定外部 Judge，`JUDGE_AUTOSTART=0` 使用配置中的地址。`JUDGE_MODEL`
   是服务模型名。托管模式可用 `JUDGE_MEMORY_GIB`、`JUDGE_MAX_MODEL_LEN` 和
   `JUDGE_CONCURRENCY` 覆盖 Judge 的预算、上下文上限和并发。
 - `--judge-model-path` 适用于全量与 mini probe，本地 Judge 默认以目录名注册模型，
   报告在 `meta.settings.diversity.judge_model_path` 记录权重路径。
-- 训练中解析失败按全维 2 分回退，日志 `judge_calls` / `judge_fallback`
+- 类型缺失、非法或回复无法解析时按全维 2 分回退，日志 `judge_calls` / `judge_fallback`
   记录调用量与回退量。离线探针对每条至少有两个成功评分邻居的 rollout 报告原始
   Judge 相似度的均值和总体标准差。探针参数与 JSON 指标见
   [离线 reward 探针](docs/sidreasoner_inter_query_diversity.md#7-离线-reward-探针)。

@@ -1,6 +1,6 @@
 ## Task
 
-Compare the reasoning in recommendation CoTs A and B. Assign each CoT one label per dimension. For each score, use A's label as the row and B's label as the column in that dimension's table. Higher scores mean more similar reasoning.
+Classify the reasoning in recommendation CoTs A and B. Assign each CoT one label per dimension using its own history.
 
 ## Ground rules
 
@@ -20,13 +20,6 @@ Apply `Unavailable` first if the history has fewer than two distinct SIDs or the
 - `Earlier only` cites one or more history SIDs, all different from the last row's SID.
 - `Both` cites the last row's SID and at least one distinct earlier SID.
 
-| A / B | Unavailable | Latest only | Earlier only | Both |
-|---|---:|---:|---:|---:|
-| Unavailable | 4 | 4 | 4 | 4 |
-| Latest only | 4 | 4 | 0 | 2 |
-| Earlier only | 4 | 0 | 4 | 2 |
-| Both | 4 | 2 | 2 | 4 |
-
 ### relation
 
 Use `None` unless the CoT states a link between at least two distinct cited history SIDs. A single cited item or separate descriptions of items give `None`. If the CoT states several links, choose the one that most directly supports its main conclusion.
@@ -37,14 +30,6 @@ Use `None` unless the CoT states a link between at least two distinct cited hist
 - `Functional` explains how one item works with, extends, or depends on another item. For example, a lens enables close-up photography with a camera in the history.
 
 Break ties by preferring `Functional`, then `Temporal`, then `Contrast`, then `Commonality`.
-
-| A / B | None | Commonality | Contrast | Temporal | Functional |
-|---|---:|---:|---:|---:|---:|
-| None | 4 | 4 | 4 | 4 | 4 |
-| Commonality | 4 | 4 | 1 | 2 | 0 |
-| Contrast | 4 | 1 | 4 | 2 | 0 |
-| Temporal | 4 | 2 | 2 | 4 | 0 |
-| Functional | 4 | 0 | 0 | 0 | 4 |
 
 ### profile
 
@@ -57,20 +42,11 @@ Classify the CoT's claims about what the user likes, wants, or needs. Use a cand
 
 Break ties by preferring `Joint`, then `Parallel`, then `Single`.
 
-| A / B | None | Single | Parallel | Joint |
-|---|---:|---:|---:|---:|
-| None | 4 | 4 | 4 | 4 |
-| Single | 4 | 4 | 1 | 1 |
-| Parallel | 4 | 1 | 4 | 2 |
-| Joint | 4 | 1 | 2 | 4 |
-
 ## Output
 
-Return a single flat JSON object with exactly these three keys. Each value is the integer from that dimension's table for the two labels you selected.
+Return one JSON object with exactly three top-level keys in order: `position`, `relation`, `profile`. Each dimension is an object with exactly two string fields, `a_type` for A and `b_type` for B.
 
-- `position` allows 0, 2, or 4.
-- `relation` allows 0, 1, 2, or 4.
-- `profile` allows 1, 2, or 4.
+Use the exact labels defined for each dimension, including `"None"` as a string when selected.
 
 Begin with `{` and end with `}`. The JSON object is the entire response.
 

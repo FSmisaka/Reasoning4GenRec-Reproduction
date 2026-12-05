@@ -21,7 +21,8 @@ from src.data.sidreasoner_user_embed import default_embedding_path
 from src.eval.sidreasoner_rollout_cache import CACHE_VERSION, atomic_output, default_cache_path
 from src.reward.direct_recommendation_interdiv import _build_base_computer, build_diversity_addon
 from src.reward.interdiv.cot_utils import extract_cot, is_recommendation_success, is_usable_cot
-from src.reward.interdiv.llmjudge import SCORE_KEYS, split_block
+from src.reward.interdiv.judge_scoring import SCORE_KEYS
+from src.reward.interdiv.llmjudge import split_block
 from src.reward.interdiv.shaping import normalize_td, resolve_td_norm
 from src.reward.sid_rewards.base import extract_sid_tokens
 from src.train.common import resolve_category
@@ -42,7 +43,7 @@ class JudgeResponseSampler:
         self.seen = 0
         self.samples = []
 
-    def add(self, pair, raw, parsed, finish_reason, completion_tokens):
+    def add(self, pair, raw, types, scores, finish_reason, completion_tokens):
         self.seen += 1
         slot = len(self.samples)
         if slot == JUDGE_RESPONSE_SAMPLE_LIMIT:
@@ -58,7 +59,9 @@ class JudgeResponseSampler:
             "raw_response": raw,
             "finish_reason": finish_reason,
             "completion_tokens": completion_tokens,
-            "parsed": parsed,
+            "parsed": types is not None,
+            "types": types,
+            "scores": scores,
         }
         if slot == len(self.samples):
             self.samples.append(sample)

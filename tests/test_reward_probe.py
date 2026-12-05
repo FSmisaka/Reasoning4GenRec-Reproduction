@@ -272,6 +272,11 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
         "inter_query_diversity": {"user_embedding_path": str(embeddings)},
     }}
     expected = {}
+    labels = {
+        "position": {"a_type": "Both", "b_type": "Latest only"},
+        "relation": {"a_type": "None", "b_type": "Functional"},
+        "profile": {"a_type": "Single", "b_type": "Joint"},
+    }
 
     class FakeClient:
         def __init__(self, **kwargs):
@@ -280,14 +285,16 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
         async def create(self, *, messages, **kwargs):
             index = len(expected)
             parsed = index % 4 == 0
-            raw = f"Reply {index}\n" + (
-                '{"position": 4, "relation": 4, "profile": 4}'
-                if parsed else '{"position": 4, "relation":'
-            )
+            raw = f"Reply {index}\n" + (json.dumps(labels) if parsed else '{"position": {"a_type":')
             reason = "stop" if parsed else "length"
             tokens = None if index % 10 == 0 else (35 if parsed else 320)
             prompt = messages[0]["content"]
-            sample = {"finish_reason": reason, "completion_tokens": tokens, "parsed": parsed}
+            sample = {
+                "finish_reason": reason, "completion_tokens": tokens, "parsed": parsed,
+                "types": labels if parsed else None,
+                "scores": {"position": 2, "relation": 4, "profile": 1} if parsed else
+                {"position": 2, "relation": 2, "profile": 2},
+            }
             for side in ("A", "B"):
                 history = prompt.split(f"<USER_HISTORY_{side}>\n", 1)[1].split("\n<", 1)[0]
                 cot = prompt.split(f"<COT_{side}>\n", 1)[1].split("\n<", 1)[0]
@@ -314,6 +321,9 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
     distribution = specific["score_distribution"]
     assert distribution["submitted_pair_count"] == 120
     assert distribution["fallback_pair_count"] == 90
+    assert distribution["counts"]["position"]["2"] == 30
+    assert distribution["counts"]["relation"]["4"] == 30
+    assert distribution["counts"]["profile"]["1"] == 30
     samples = specific["judge_response_samples"]
     assert len(samples) == len({sample["raw_response"] for sample in samples}) == 100
     assert {sample["finish_reason"] for sample in samples} == {"stop", "length"}

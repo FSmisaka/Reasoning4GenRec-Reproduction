@@ -37,8 +37,8 @@ R'_{q,i} = R_{q,i} + λ(t) * I_{q,i} * clip( γ^{T_{q,i}} * d(o_{q,i}), 0, σ )
   `sim(a,b) = |G_n(a)∩G_n(b)| / |G_n(a)∪G_n(b)|`(n-gram 集合 Jaccard,
   `ngram_n` 控阶数), `TD = 1 - sim`。`make <ds>-sidreasoner-rl-ngram`
   即 Jaccard 版。`llmjudge` 由 Qwen3 比较双方 CoT 的引用位置（`position`）、
-  物品关系（`relation`）和偏好推断结构（`profile`）。Judge 输出一个包含三维整数
-  相似度分数的 JSON 对象，`sim = mean/4`。
+  物品关系（`relation`）和偏好推断结构（`profile`）。Judge 输出每个维度的 A、B 类型，
+  Python 用 `src/reward/interdiv/judge_scoring.py` 查表计算分数，`sim = mean/4`。
   提示词见 `src/reward/interdiv/judge_prompt.txt`，训练入口为
   `make <ds>-sidreasoner-rl-beam-llmjudge`。
 - `BLEU_sym(a,b) = (BLEU(ref=a,cand=b) + BLEU(ref=b,cand=a)) / 2`,
@@ -423,7 +423,8 @@ JSON 在 `summary.diversity`、`summary.correctness`、`summary.total` 下报告
   `position`、`relation`、`profile` 各维从 4 分到 0 分的逐对计数。
   所有实际提交的对都计入 `submitted_pair_count`，包括只有一个有效邻居的 rollout 和
   推荐未命中的候选。分数分布使用成功解析的 `parsed_pair_count` 个对。回退分单列在
-  `fallback_pair_count`，每维五个分档均保留。
+  `fallback_pair_count`，每维五个分档均保留。`reward_specific.judge_response_samples`
+  记录抽样的 `raw_response`、解析后的 `types` 和程序计算的 `scores`。
 - **案例**以一条符合条件的候选 CoT 及其全部实际参考 CoT 为一组。若超过 100 组，
   按 `--case-seed` 等概率抽样 100 组。JSON 保留双方各自的 TD 和最终 reward、
   双方历史、参考的用户相似度与逐对 TD（该 reward 支持时）。LLM Judge 案例使用上述

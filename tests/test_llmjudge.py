@@ -16,64 +16,66 @@ from src.reward.interdiv.llmjudge import (  # noqa: E402
     BLOCK_SEP,
     HistoryLookup,
     LLMJudge,
-    parse_scores,
+    parse_types,
     render_block,
     split_block,
 )
+from src.reward.interdiv.judge_scoring import score_type_pair  # noqa: E402
 from src.reward.interdiv.reward import InterQueryDiversityAddon  # noqa: E402
 
 SCORE_KEYS = ("position", "relation", "profile")
 GT = "<a_1><b_2><c_3>"
+TYPES = {
+    "position": {"a_type": "Both", "b_type": "Latest only"},
+    "relation": {"a_type": "None", "b_type": "Functional"},
+    "profile": {"a_type": "Single", "b_type": "Joint"},
+}
 
 
-def _nested(scores):
-    return json.dumps(
-        {k: {"score": v, "quote_a": "qa", "quote_b": "qb"} for k, v in zip(SCORE_KEYS, scores)}
-    )
-
-
-def test_parse_scores_nested_fenced_flat_clamped():
-    expected = dict(zip(SCORE_KEYS, (2, 4, 1)))
-    assert parse_scores(_nested(expected.values())) == expected
-    assert parse_scores(f"Scores:\n```json\n{_nested(expected.values())}\n```") == expected
-    assert parse_scores(json.dumps(expected)) == expected
-    assert parse_scores(_nested((9, -1, 2))) == dict(zip(SCORE_KEYS, (4, 0, 2)))
-    assert parse_scores('{"position": 2}') is None
-    assert parse_scores('{"evidence": 4, "profile": 3, "decision": 3}') is None
-    assert parse_scores('{"valid": false}') is None
-    assert parse_scores('{"position": 4, "relation": 0.75, "profile": 2}') is None
-    assert parse_scores('{"coverage": 3, "position": 2, "relation": 4, "profile": 1}') == expected
-    assert parse_scores("no json here") is None
-
-
-@pytest.mark.parametrize("heading", ["Scores\n", "Scores: ", "**Scores**\n", ""])
-def test_parse_scores_prefers_final_object(heading):
-    earlier = 'Draft {"position": 0, "relation": 0, "profile": 1}'
-    expected = dict(zip(SCORE_KEYS, (4, 1, 2)))
-    assert parse_scores(f"{earlier}\n{heading}{json.dumps(expected)}") == expected
-
-
-@pytest.mark.parametrize("output", [
-    '{"position": 4, "relation": 1, "profile": 2, "note": "incomplete',
-    '{ position: 4, relation: 1, profile: 2 }',
-    '{"position":": 4, "relation": 1, "profile": 2',
+@pytest.mark.parametrize(("dimension", "a_type", "b_type", "score"), [
+    ("position", "Latest only", "Earlier only", 0),
+    ("position", "Both", "Earlier only", 2),
+    ("position", "Latest only", "Unavailable", 4),
+    ("relation", "Functional", "Commonality", 0),
+    ("relation", "Commonality", "Contrast", 1),
+    ("relation", "Temporal", "Contrast", 2),
+    ("relation", "None", "Functional", 4),
+    ("profile", "Single", "Parallel", 1),
+    ("profile", "Parallel", "Joint", 2),
+    ("profile", "Single", "Single", 4),
+    ("profile", "None", "Single", 4),
+    ("coverage", "Both", "Both", 2),
+    ("profile", "Commonality", "None", 2),
+    ("relation", None, "None", 2),
+    ("position", [], "Both", 2),
 ])
-def test_parse_scores_regex_fallback(output):
-    assert parse_scores(f"Scores\n{output}") == dict(
-        zip(SCORE_KEYS, (4, 1, 2))
-    )
+def test_score_type_pair(dimension, a_type, b_type, score):
+    assert score_type_pair(dimension, a_type, b_type) == score
+    assert score_type_pair(dimension, b_type, a_type) == score
+
+
+def test_parse_types_nested_fenced_and_ignores_scores():
+    reply = json.dumps({dimension: {**labels, "score": 3} for dimension, labels in TYPES.items()})
+    assert parse_types(reply) == TYPES
+    assert parse_types(f"```json\n{reply}\n```") == TYPES
+
+
+def test_parse_types_prefers_final_classification_object():
+    earlier = json.dumps({"position": TYPES["position"]})
+    assert parse_types(f"Draft {earlier}\n{json.dumps(TYPES)}") == TYPES
+    assert parse_types(f"Draft {json.dumps(TYPES)}\n{earlier}") is None
 
 
 @pytest.mark.parametrize("output", [
     '',
-    '{"position": 4, "relation": 1}',
-    '{"position": 4, "relation": 1}\nprofile: 2',
-    '{"position": unknown, "relation": 1, "profile": 2}',
-    '{"position": 1/2, "relation": 1, "profile": 2}',
+    '{"position": 4, "relation": 1, "profile": 2}',
+    json.dumps(TYPES)[:-1],
+    json.dumps({**TYPES, "profile": {"a_type": "Single"}}),
+    json.dumps({**TYPES, "profile": {"a_type": "Commonality", "b_type": "Joint"}}),
+    json.dumps({**TYPES, "relation": {"a_type": None, "b_type": "Functional"}}),
 ])
-def test_parse_scores_requires_all_scores_in_final_object(output):
-    earlier = '{"position": 0, "relation": 0, "profile": 1}'
-    assert parse_scores(f"Reasoning draft: {earlier}\nScores\n{output}") is None
+def test_parse_types_requires_a_complete_valid_classification(output):
+    assert parse_types(output) is None
 
 
 def test_block_round_trip():
@@ -92,9 +94,11 @@ def test_prompt_template_placeholders():
         assert p in judge.template
 
 
-def test_prompt_output_instructions_do_not_supply_a_valid_score_vector():
+def test_prompt_output_requests_only_types():
     output = LLMJudge().template.split("## Output", 1)[1].split("## Input", 1)[0]
-    assert parse_scores(output) is None
+    assert "a_type" in output and "b_type" in output
+    assert "score" not in output.lower()
+    assert parse_types(output) is None
 
 
 def test_history_lookup_from_csv(tmp_path):
@@ -135,9 +139,12 @@ def test_judge_similarity_and_diversity_from_scores():
     ("http://[::1]:8000/v1", True),
     ("https://judge.example/v1", False),
 ])
-def test_judge_reads_score_only_reply(monkeypatch, base_url, local):
-    scores = dict(zip(SCORE_KEYS, (4, 1, 2)))
-    outputs = iter([json.dumps(scores), "Position: A Earlier only, B Earlier only."])
+def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_url, local):
+    scores = dict(zip(SCORE_KEYS, (2, 4, 1)))
+    outputs = iter([
+        json.dumps({dimension: {**labels, "score": 3} for dimension, labels in TYPES.items()}),
+        json.dumps({**TYPES, "profile": {"a_type": "Unknown", "b_type": "Joint"}}),
+    ])
 
     class FakeClient:
         def __init__(self, **kwargs):
