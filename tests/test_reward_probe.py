@@ -155,7 +155,7 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     monkeypatch.setenv("DATASET", "games")
     monkeypatch.setenv("SID_SET", "official")
     monkeypatch.setenv("JUDGE_AUTOSTART", "1")
-    for key in ("JUDGE_URL", "JUDGE_MODEL", "JUDGE_CONCURRENCY"):
+    for key in ("JUDGE_URL", "JUDGE_MODEL", "JUDGE_MODEL_PATH", "JUDGE_CONCURRENCY"):
         monkeypatch.delenv(key, raising=False)
 
     embeddings = tmp_path / "users.npz"
@@ -191,7 +191,7 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
 
     def judge_pairs(self, pairs):
         if self.base_url == managed_url:
-            assert events[-1] != "stopped"
+            assert self.model == events[-1]["model_name"]
         self.last_parsed = [True] * len(pairs)
         return [dict.fromkeys(SCORE_KEYS, 4) for _ in pairs]
 
@@ -211,6 +211,18 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
                        "model_path": "configured-base"}, "stopped"]
     assert cfg["rl"]["inter_query_diversity"]["judge_concurrency"] == 32
 
+    checkpoint = tmp_path / "Qwen3-8B"
+    checkpoint.mkdir()
+    monkeypatch.delenv("JUDGE_AUTOSTART")
+    monkeypatch.setenv("JUDGE_MODEL_PATH", str(tmp_path / "env-model"))
+    large_judge = settings(["--judge-model-path", str(checkpoint)])
+    assert events[-2] == {"profile": "probe", "model_name": "Qwen3-8B", "concurrency": None,
+                          "model_path": str(checkpoint)}
+    assert large_judge["judge_model"] == "Qwen3-8B"
+    assert large_judge["judge_model_path"] == str(checkpoint)
+    assert large_judge["model_path"] == "unused"
+    events.clear()
+
     monkeypatch.setenv("JUDGE_URL", "http://judge.example:8000/v1")
     monkeypatch.setenv("JUDGE_MODEL", "env-name")
     monkeypatch.setenv("JUDGE_CONCURRENCY", "12")
@@ -218,14 +230,19 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     assert external["judge_base_url"] == "http://judge.example:8000/v1"
     assert external["judge_model"] == "cli-name"
     assert external["judge_concurrency"] == 12
-    assert len(events) == 2
+    assert not events
 
     cli = settings(["--reward-kwargs", "judge_base_url=http://other.example:8000/v1",
                     "--reward-kwargs", "judge_concurrency=8"])
     assert cli["judge_base_url"] == "http://other.example:8000/v1"
     assert cli["judge_model"] == "env-name"
     assert cli["judge_concurrency"] == 8
-    assert len(events) == 2
+    assert not events
+
+    with pytest.raises(SystemExit) as error:
+        settings(["--judge-model-path", str(checkpoint)])
+    assert error.value.code == 2
+    assert not events
 
 
 def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monkeypatch):

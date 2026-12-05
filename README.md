@@ -359,6 +359,10 @@ make games-sidreasoner-user-embed
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rollout-cache
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe ARGS="--diversity llmjudge --correctness rollout-beam"
 
+# 用本地 Qwen3-8B 给同一份缓存打分，报告另存
+CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe-mini \
+  ARGS="--diversity llmjudge --correctness rollout-beam --judge-model-path ../Qwen3-8B --out results/reward_probe/Video_Games_llmjudge_8b_mini.json"
+
 # 3) 探针结束后运行 Stage 3 RL（Rollout-Beam x LLM-Judge 多样性）
 CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 ```
@@ -371,6 +375,8 @@ CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 - `JUDGE_URL` 指定外部 Judge，`JUDGE_AUTOSTART=0` 使用配置中的地址。`JUDGE_MODEL`
   是服务模型名。托管模式可用 `JUDGE_MEMORY_GIB`、`JUDGE_MAX_MODEL_LEN` 和
   `JUDGE_CONCURRENCY` 覆盖 Judge 的预算、上下文上限和并发。
+- `--judge-model-path` 适用于全量与 mini probe，本地 Judge 默认以目录名注册模型，
+  报告在 `meta.settings.diversity.judge_model_path` 记录权重路径。
 - 训练中解析失败按全维 2 分回退，日志 `judge_calls` / `judge_fallback`
   记录调用量与回退量。离线探针对每条至少有两个成功评分邻居的 rollout 报告原始
   Judge 相似度的均值和总体标准差。探针参数与 JSON 指标见

@@ -92,6 +92,35 @@ def _probe_reward_overrides(args):
     return overrides
 
 
+def _probe_judge_options(args, cfg, overrides):
+    if args.diversity != "llmjudge":
+        return None
+
+    from src.reward.interdiv.judge_server import DEFAULT_JUDGE_URL
+
+    judge_cfg = cfg["rl"].get("inter_query_diversity", {})
+    autostart_default = "1" if args.judge_model_path is not None else "0"
+    if (
+        os.environ.get("JUDGE_AUTOSTART", autostart_default) != "1"
+        or "judge_base_url" in overrides
+        or judge_cfg.get("judge_base_url", DEFAULT_JUDGE_URL) != DEFAULT_JUDGE_URL
+    ):
+        return None
+
+    checkpoint = args.judge_model_path or os.environ.get("JUDGE_MODEL_PATH")
+    model_path = checkpoint or cfg.get("model", {}).get("base_model")
+    default_name = judge_cfg.get("judge_model", "Qwen3-1.7B")
+    if args.judge_model_path is not None:
+        checkpoint_path = args.judge_model_path.expanduser()
+        default_name = checkpoint_path.name or checkpoint_path.resolve().name or default_name
+    return {
+        "profile": "probe",
+        "model_name": str(overrides.get("judge_model", default_name)),
+        "concurrency": overrides.get("judge_concurrency"),
+        "model_path": str(model_path) if model_path else None,
+    }
+
+
 def load_custom_reward(path, name, per_row, kwargs):
     spec = importlib.util.spec_from_file_location("_offline_reward_probe", path)
     if spec is None or spec.loader is None:
@@ -576,6 +605,7 @@ def main(argv=None, cfg=None, *, select_batches=None):
     parser.add_argument("--reward-kwargs", action="append", default=[])
     parser.add_argument("--per-row", action="store_true")
     parser.add_argument("--case-seed", type=int, default=0)
+    parser.add_argument("--judge-model-path", type=Path, help="本地自动启动的 Judge 模型目录。")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     if args.diversity == "custom" and not args.reward_entry:
@@ -598,6 +628,9 @@ def main(argv=None, cfg=None, *, select_batches=None):
     if (args.out is not None or reward != "ngram") and cache.resolve() == out.resolve():
         parser.error("--out 需要使用与 rollout 缓存不同的路径。")
     overrides = _probe_reward_overrides(args)
+    judge_options = _probe_judge_options(args, cfg, overrides)
+    if args.judge_model_path is not None and judge_options is None:
+        parser.error("--judge-model-path 需要 --diversity llmjudge 并启用本地 Judge 自动启动。")
     with cache.open(encoding="utf-8") as handle, ExitStack() as stack:
         generation = json.loads(handle.readline())["meta"]
         if (
@@ -612,26 +645,20 @@ def main(argv=None, cfg=None, *, select_batches=None):
         if select_batches is not None:
             batches, sampling = select_batches(batches, generation)
             meta = {**generation, "n_queries": sampling["n_queries"]}
-        if (
-            reward == "llmjudge"
-            and os.environ.get("JUDGE_AUTOSTART") == "1"
-            and "judge_base_url" not in overrides
-        ):
-            from src.reward.interdiv.judge_server import DEFAULT_JUDGE_URL, local_judge
+        if judge_options is not None:
+            from src.reward.interdiv.judge_server import local_judge
 
-            judge_cfg = cfg["rl"].get("inter_query_diversity", {})
-            if judge_cfg.get("judge_base_url", DEFAULT_JUDGE_URL) == DEFAULT_JUDGE_URL:
-                model_name = overrides.get("judge_model", judge_cfg.get("judge_model", "Qwen3-1.7B"))
-                base_url, concurrency = stack.enter_context(local_judge(
-                    profile="probe",
-                    model_name=str(model_name),
-                    concurrency=overrides.get("judge_concurrency"),
-                    model_path=cfg.get("model", {}).get("base_model"),
-                ))
-                overrides.update(judge_base_url=base_url, judge_concurrency=concurrency)
+            base_url, concurrency = stack.enter_context(local_judge(**judge_options))
+            overrides.update(
+                judge_base_url=base_url,
+                judge_concurrency=concurrency,
+                judge_model=judge_options["model_name"],
+            )
         score, settings = configure_reward(
             cfg, category, meta, args, overrides=overrides, judge_responses=judge_responses,
         )
+        if judge_options is not None and (model_path := judge_options["model_path"]):
+            settings["diversity"]["judge_model_path"] = str(Path(model_path).expanduser().resolve())
         if args.out is None and reward == "ngram":
             out = out.with_stem(f"{out.stem}_n{settings['diversity']['ngram_n']}")
             if cache.resolve() == out.resolve():

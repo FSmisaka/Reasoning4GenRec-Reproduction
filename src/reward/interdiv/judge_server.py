@@ -85,7 +85,7 @@ def _stop_server(server):
 def local_judge(*, profile, model_name, concurrency=None, model_path=None):
     """Yield the managed Judge URL and request concurrency until the caller finishes."""
     budget, context, default_concurrency = _PROFILES[profile]
-    path = Path(os.environ.get("JUDGE_MODEL_PATH") or model_path or
+    path = Path(model_path or os.environ.get("JUDGE_MODEL_PATH") or
                 load_config("sidreasoner")["model"]["base_model"]).expanduser().resolve()
     if not path.is_dir():
         raise ValueError(f"找不到 Judge 模型目录 {path}，请设置 JUDGE_MODEL_PATH。")

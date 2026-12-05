@@ -65,6 +65,7 @@ def test_local_judge_uses_single_gpu_and_cleans_up(monkeypatch, tmp_path, profil
     monkeypatch.setattr(judge_server.subprocess, "Popen", start)
     monkeypatch.setattr(judge_server, "_wait_for_model", wait)
     monkeypatch.setattr(judge_server, "_stop_server", lambda child: events.append(child))
+    monkeypatch.setenv("JUDGE_MODEL_PATH", str(tmp_path / "env-model"))
     with pytest.raises(RuntimeError, match="test caller failure"), judge_server.local_judge(
         profile=profile, model_name="judge", model_path=tmp_path,
     ) as (url, concurrency):
