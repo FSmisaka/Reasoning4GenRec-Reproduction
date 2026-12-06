@@ -309,8 +309,8 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
     expected = {}
     requests = []
     labels_by_cot = {
-        SHARED: {"position": "Both", "relation": "None", "profile": "Single"},
-        RARE: {"position": "Latest only", "relation": "Functional", "profile": "Joint"},
+        SHARED: {"relation": "None", "profile": "Single"},
+        RARE: {"relation": "Functional", "profile": "Joint"},
     }
 
     class FakeClient:
@@ -324,7 +324,12 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
             cot = prompt_input.split("<COT>\n", 1)[1].split("\n</COT>", 1)[0]
             dimension, = (key for key in labels_by_cot[cot] if f'"{key}":' in instructions)
             key = (history, cot)
-            dimension_responses = expected.setdefault(key, {})
+            dimension_responses = expected.setdefault(key, {
+                "position": {
+                    "raw_response": None, "finish_reason": None,
+                    "completion_tokens": 0, "label": "Unavailable",
+                },
+            })
             assert dimension not in dimension_responses
             requests.append(kwargs["model"])
             index = len(requests)
@@ -364,12 +369,12 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
     assert all(sum(counts.values()) == 100 for counts in distribution["counts"].values())
     assert distribution["counts"]["relation"]["4"] == 100
     assert len(expected) == total * 2
-    assert requests == ["Qwen3-8B"] * (total * 2 * 3)
+    assert requests == ["Qwen3-8B"] * (total * 2 * 2)
     assert specific["classification_requests"] == {
         "submitted_count": 24, "parsed_count": 22, "fallback_count": 2,
     }
     assert specific["classification_requests_by_dimension"] == {
-        "position": {"submitted_count": 24, "parsed_count": 24, "fallback_count": 0},
+        "position": {"submitted_count": 0, "parsed_count": 0, "fallback_count": 0},
         "relation": {"submitted_count": 24, "parsed_count": 22, "fallback_count": 2},
         "profile": {"submitted_count": 24, "parsed_count": 24, "fallback_count": 0},
     }
@@ -401,7 +406,7 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
         elif a["cot"] == b["cot"]:
             scores = {"position": 4, "relation": 4, "profile": 4}
         else:
-            scores = {"position": 2, "relation": 4, "profile": 1}
+            scores = {"position": 4, "relation": 4, "profile": 1}
         assert sample["scores"] == scores
 
 

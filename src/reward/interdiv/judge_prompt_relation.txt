@@ -89,8 +89,21 @@ The recommendation rationale expresses no qualifying link between historical ite
 
 ## Output
 
-Classify only the input below. Return a JSON object with exactly one key, `relation`, and one exact label string. If you select the `None` label, return `{"relation":"None"}`.
-Then briefly explain your choice as shown in the examples, using item titles where relevant.
+Classify only the input below. Your response must follow this exact format:
+
+1. First line: exactly ONE of the following JSON objects:
+
+    - {"relation":"Commonality"}
+    - {"relation":"Contrast"}
+    - {"relation":"Temporal"}
+    - {"relation":"Functional"}
+    - {"relation":"None"}
+
+2. Second line: a brief explanation in 1–2 sentences, using item titles where relevant.
+
+Always output the JSON object before the explanation, even when uncertain. Do not omit the JSON object.
+
+Do not use Markdown code fences, XML tags, additional JSON keys, multiple labels, or any text before the JSON object. Stop after the explanation.
 
 ## Input
 

@@ -18,6 +18,7 @@ from src.reward.interdiv.llmjudge import (  # noqa: E402
     BLOCK_SEP,
     HistoryLookup,
     LLMJudge,
+    judge_position,
     parse_type,
     render_block,
     split_block,
@@ -27,6 +28,8 @@ from src.reward.interdiv.reward import InterQueryDiversityAddon  # noqa: E402
 
 SCORE_KEYS = ("position", "relation", "profile")
 GT = "<a_1><b_2><c_3>"
+LATEST = "<a_4><b_5><c_6>"
+OTHER = "<a_7><b_8><c_9>"
 TYPES = {"position": "Both", "relation": "None", "profile": "Single"}
 OTHER_TYPES = {"position": "Latest only", "relation": "Functional", "profile": "Joint"}
 
@@ -89,14 +92,31 @@ def test_block_round_trip():
     assert BLOCK_SEP in block
 
 
-@pytest.mark.parametrize("dimension", SCORE_KEYS)
+@pytest.mark.parametrize(("history", "cot", "expected"), [
+    ("", GT, "Unavailable"),
+    (GT, GT, "Unavailable"),
+    (f"{GT}\n{GT}", GT, "Unavailable"),
+    (f"{GT}\n{LATEST}", OTHER, "Unavailable"),
+    (f"{GT} - First game\n{LATEST} - Last game", "First game <a_1><b_2>", "Unavailable"),
+    (f"{GT}\n{LATEST}", f"{GT} {OTHER}", "Earlier only"),
+    (f"{GT}\n{LATEST}", f"Recommend {LATEST}", "Latest only"),
+    (f"{LATEST}\n{GT}\n{LATEST}", LATEST, "Latest only"),
+    (f"{LATEST}\n{GT}\n{LATEST}", GT, "Earlier only"),
+    (f"{GT}\n{LATEST}", f"{GT} {LATEST}", "Both"),
+    (f"{GT} - Title mentions {OTHER}\n{LATEST} - Latest", OTHER, "Unavailable"),
+])
+def test_judge_position_matches_distinct_history_sids(history, cot, expected):
+    assert judge_position(history, cot) == expected
+
+
+@pytest.mark.parametrize("dimension", ("relation", "profile"))
 def test_prompt_has_one_example_per_label_and_one_live_input(dimension):
     template = LLMJudge().templates[dimension]
     examples, after = template.split("## Examples", 1)[1].split("## Output", 1)
     output, live_input = after.split("## Input", 1)
     replies = re.findall(r"^\{.*\}$", examples, re.MULTILINE)
     assert sorted(parse_type(reply, dimension) for reply in replies) == sorted(TYPE_LABELS[dimension])
-    assert f"`{dimension}`" in output
+    assert re.search(rf'`{dimension}`|"{dimension}"\s*:', output)
     assert "score" not in output.lower()
     assert template.count("{{history}}") == live_input.count("{{history}}") == 1
     assert template.count("{{cot}}") == live_input.count("{{cot}}") == 1
@@ -187,7 +207,10 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
         AsyncOpenAI=FakeClient, DefaultAsyncHttpxClient=SimpleNamespace,
     ))
     judge = LLMJudge(base_url=base_url, model=model, concurrency=2)
-    a, b, c = [render_block([f"{GT} - {game}"], "Same CoT") for game in replies]
+    cot = f"The user tried {GT} and {LATEST}."
+    a = render_block([GT, f"{LATEST} - First game"], cot)
+    b = render_block([OTHER, f"{LATEST} - Other game"], cot)
+    c = render_block([GT, f"{LATEST} - Invalid label game"], cot)
     pairs = [(a, b), (a, c), (b, a), (a, b), (c, b)]
     observed = []
     judge.response_observer = lambda *args: observed.append(args)
@@ -195,12 +218,12 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
     assert judge.similarities(pairs) == pytest.approx([7 / 12, 0.5, 7 / 12, 7 / 12, 0.5])
     assert judge.last_scores == [scores, fallback, scores, scores, fallback]
     assert judge.last_parsed == [True, False, True, True, False]
-    assert sorted(requests) == sorted((game, dim) for game in replies for dim in SCORE_KEYS)
+    assert sorted(requests) == sorted((game, dim) for game in replies for dim in ("relation", "profile"))
     assert peak_pending == 2
     assert judge.n_calls == 3
     assert judge.n_fallback == 1
     assert judge.dimension_counts == {
-        "position": {"submitted_count": 3, "parsed_count": 3, "fallback_count": 0},
+        "position": {"submitted_count": 0, "parsed_count": 0, "fallback_count": 0},
         "relation": {"submitted_count": 3, "parsed_count": 3, "fallback_count": 0},
         "profile": {"submitted_count": 3, "parsed_count": 2, "fallback_count": 1},
     }
@@ -209,12 +232,13 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
     assert observed[2][1] is b_reply
     assert observed[1][2].types is None
     assert observed[1][2].dimension_responses["position"].label == "Both"
+    assert observed[1][2].dimension_responses["position"].raw_response is None
     assert observed[1][2].dimension_responses["profile"].label is None
     assert a_reply.types == TYPES
     assert json.loads(a_reply.raw_response) == {
         dim: response.raw_response for dim, response in a_reply.dimension_responses.items()
     }
-    assert (a_reply.finish_reason, a_reply.completion_tokens) == ("stop", 87)
+    assert (a_reply.finish_reason, a_reply.completion_tokens) == ("stop", 58)
 
     assert judge.similarities([]) == []
     assert judge.last_parsed == judge.last_scores == []

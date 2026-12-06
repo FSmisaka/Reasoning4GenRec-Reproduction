@@ -17,6 +17,7 @@ SIDReasoner 的 assistant 输出格式(src/data/sidreasoner_data.py:1539)::
 import re
 
 _THINK_OPEN_RE = re.compile(r"<think>")
+SID_TRIPLET_RE = re.compile(r"<a_\d+><b_\d+><c_\d+>")
 
 SUCCESS_MODES = ("full", "prefix", "none")
 _MIN_COT_TOKENS = 5

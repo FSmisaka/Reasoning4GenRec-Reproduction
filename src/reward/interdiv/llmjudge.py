@@ -1,6 +1,6 @@
 """LLM-as-a-Judge CoT 相似度 scorer(vLLM OpenAI 兼容接口, 异步批量)。
 
-同一 Judge 用独立提示词标注每条 CoT 的 position / relation / profile，同批复用分类。
+position 由 SID 匹配得出。Judge 只请求 relation / profile，同批复用分类。
 Python 对配对标签查表计算 sim = mean(score) / 4，diversity = 1 - sim。
 
 块(block)协议: judge 需要用户历史, 而 DiverBleu/NgramJaccard 的
@@ -22,6 +22,8 @@ from urllib.parse import urlsplit
 
 from src.reward.interdiv.judge_scoring import FALLBACK_SCORE, SCORE_KEYS, TYPE_LABELS, score_type_pair
 
+from .cot_utils import SID_TRIPLET_RE
+
 BLOCK_SEP = "\n<<COT>>\n"
 _TEMPLATE_FIELD = re.compile(r"\{\{(history|cot)\}\}")
 _TYPE_OBJECT = re.compile(rf'\{{\s*"(?:{"|".join(SCORE_KEYS)})"\s*:')
@@ -34,6 +36,27 @@ def render_block(history_lines: list, cot: str) -> str:
 def split_block(block: str) -> tuple:
     history, _, cot = block.partition(BLOCK_SEP)
     return history, cot
+
+
+def judge_position(history: str, cot: str) -> str:
+    """Classify where the CoT's exact SID matches occur in the ordered history."""
+    history_sids = [
+        match.group()
+        for row in history.splitlines()
+        if (match := SID_TRIPLET_RE.match(row))
+    ]
+    earlier_sids = set(history_sids)
+    if len(earlier_sids) < 2:
+        return "Unavailable"
+
+    latest_sid = history_sids[-1]
+    # A repeat of the final row's SID still counts as latest.
+    earlier_sids.remove(latest_sid)
+    cited = set(SID_TRIPLET_RE.findall(cot))
+    cites_earlier = not earlier_sids.isdisjoint(cited)
+    if latest_sid in cited:
+        return "Both" if cites_earlier else "Latest only"
+    return "Earlier only" if cites_earlier else "Unavailable"
 
 
 def parse_type(text: str, dimension: str) -> str | None:
@@ -128,7 +151,7 @@ class LLMJudge:
         self.max_tokens = int(max_tokens)
         self.templates = {
             dim: Path(__file__).with_name(f"judge_prompt_{dim}.txt").read_text(encoding="utf-8")
-            for dim in SCORE_KEYS
+            for dim in ("relation", "profile")
         }
         # CoT-level counters for comparison with earlier probe runs.
         self.n_calls = 0
@@ -180,9 +203,11 @@ class LLMJudge:
 
         async def one(block: str) -> JudgeClassification:
             history, cot = split_block(block)
+            position = judge_position(history, cot)
             fields = {"history": history, "cot": cot}
-            responses = await asyncio.gather(*(classify_dimension(dim, fields) for dim in SCORE_KEYS))
-            by_dim = dict(zip(SCORE_KEYS, responses, strict=True))
+            responses = await asyncio.gather(*(classify_dimension(dim, fields) for dim in self.templates))
+            by_dim = {"position": JudgeDimensionResponse(position, completion_tokens=0)}
+            by_dim.update(zip(self.templates, responses, strict=True))
             labels = {dim: reply.label for dim, reply in by_dim.items() if reply.label is not None}
             types = labels if len(labels) == len(SCORE_KEYS) else None
             self.n_calls += 1

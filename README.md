@@ -347,9 +347,9 @@ make games-sidreasoner-think MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage
 
 ## LLM-Judge 多样性 reward
 
-同一个 vLLM 服务加载一份 Qwen3 权重，通过三个英文 few-shot prompt 分别判断一条 CoT 的引用位置
-（`position`）、物品关系（`relation`）和偏好推断结构（`profile`）。同一批次中相同的历史和 CoT
-每个维度只请求一次。每个请求只返回该维度的标签。
+Python 通过匹配完整 SID 判定引用位置（`position`）。同一个 vLLM 服务通过两个英文 few-shot
+prompt 分别判断物品关系（`relation`）和偏好推断结构（`profile`）。同一批次中相同的历史和 CoT
+共享三个分类结果，每条 CoT 向 Judge 发两次请求。
 Python 在内存中查表得到每个配对的 0–4 分，`sim = mean/4`，`TD = 1 - sim`。
 
 ```bash
@@ -374,7 +374,7 @@ CUDA_VISIBLE_DEVICES=0 JUDGE_MODEL=SIDReasoner-Stage1 make games-sidreasoner-rl-
 - 上述 Make 入口为探针或训练各托管一个同卡 Judge，默认加载 `../Qwen3-8B`。运行任一入口时可设置
   `JUDGE_MODEL=Qwen3-1.7B`，使用 `model.base_model` 配置的基础模型。
   可用 `JUDGE_MODEL_PATH` 指定权重目录。探针用 CPU 计算 beam 正确性分和邻居。
-- vLLM 请求使用 `enable_thinking=false` 和 temperature=0。三个维度共用一个并发上限。
+- vLLM 请求使用 `enable_thinking=false` 和 temperature=0。两个 prompt 共用一个并发上限。
 - `JUDGE_URL` 指定外部 Judge，`JUDGE_AUTOSTART=0` 使用配置中的地址。`JUDGE_MODEL`
   是服务模型名。托管模式可用 `JUDGE_MEMORY_GIB`、`JUDGE_MAX_MODEL_LEN` 和
   `JUDGE_CONCURRENCY` 覆盖 Judge 的预算、上下文上限和并发。
@@ -388,9 +388,9 @@ CUDA_VISIBLE_DEVICES=0 JUDGE_MODEL=SIDReasoner-Stage1 make games-sidreasoner-rl-
   CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe-mini \
     ARGS="--diversity llmjudge --correctness rollout-beam --judge-stage1 --out results/reward_probe/Video_Games_stage2_test_rollout-beam_llmjudge_stage1_mini.json"
   ```
-- 任一端有维度解析失败时，该配对全维回退到 2 分。训练日志 `judge_calls` 和
-  `judge_fallback` 按批次内去重的 CoT 计数。探针另报三个维度各自的请求和解析统计、逐对分数
-  分布，以及至少有两个成功评分邻居的 rollout 的相似度统计。探针参数与 JSON 指标见
+- 任一端的 Judge 回复解析失败时，该配对全维回退到 2 分。训练日志 `judge_calls` 和
+  `judge_fallback` 按批次内去重的 CoT 计数。探针另报逐维请求和解析统计、逐对分数
+  分布，以及至少有两个成功评分邻居的 rollout 的相似度统计。`position` 的请求数为 0。探针参数与 JSON 指标见
   [离线 reward 探针](docs/sidreasoner_inter_query_diversity.md#7-离线-reward-探针)。
 
 ### A800 80 GiB 的单卡起步预算

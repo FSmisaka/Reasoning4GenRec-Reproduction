@@ -32,9 +32,10 @@ import numpy as np
 
 from src.analysis.diversity_analysis import STOPWORDS as BASE_STOPWORDS
 
-#: SID token(任意层)与完整三元组(物品引用的最小单元)
+from .cot_utils import SID_TRIPLET_RE
+
+#: SID token(任意层)
 SID_TOKEN_RE = re.compile(r"<[abc]_\d+>")
-SID_TRIPLET_RE = re.compile(r"<a_\d+><b_\d+><c_\d+>")
 #: 与 diversity_analysis 同口径的分词(小写、字母/数字、撇号缩写)
 WORD_RE = re.compile(r"[a-zA-Z]+(?:'[a-zA-Z]+)?|\d+")
 #: 句子边界(句末标点或换行; 总结段 = 最后一个 SID 所在句子之后)
