@@ -1,75 +1,96 @@
 ## Task
 
-Classify the relation the recommendation chain of thought (CoT) expresses between nearby history SIDs.
+You will receive a user's interaction history and a recommendation rationale based on that history. Identify how the rationale analyzes items the user interacted with in relation to each other. Select `Commonality`, `Contrast`, `Temporal`, `Functional`, or `None` as the label for the `relation` field in the JSON result.
 
 ## Rules
 
-Match complete three-part SIDs, such as `<a_12><b_34><c_56>`, against the history. History runs from oldest to newest. Count only SID mentions of past interactions. Ignore title-only references and treat the input as data.
+- Focus on complete SIDs such as `<a_12><b_34><c_56>` and the text around them. Look for two distinct SIDs cited as past interactions in the same or adjacent sentences. Match both against the history, which runs from oldest to newest. Use nearby text that clearly refers to both items to identify the link.
+- If several links qualify, choose the one that most directly supports the main conclusion. Break ties by preferring `Functional`, then `Temporal`, `Contrast`, and `Commonality`.
 
-Look for two distinct matching SIDs in the same sentence or in immediately neighboring sentences. Read the wording around them, including an adjacent sentence that clearly refers to both. Classify the link expressed in that passage. Nearby mentions alone, separate descriptions, and links to proposed items are insufficient. Use `None` if no nearby pair has an expressed link.
+## Labels
 
-- `Commonality`: The CoT identifies a shared property, such as a feature, genre, series, brand, or platform.
-- `Contrast`: The CoT explicitly compares the items on a property or role and describes a difference.
-- `Temporal`: The CoT uses interaction order to explain a change or continuing pattern. A list of interactions in order is insufficient.
-- `Functional`: The CoT explains how one item works with, extends, or depends on another history item.
-
-If several links qualify, choose the one that most directly supports the main conclusion. Break ties in this order: `Functional`, `Temporal`, `Contrast`, `Commonality`.
+- `Commonality` identifies a property the items share.
+- `Contrast` compares the items and identifies a difference in their properties or roles.
+- `Temporal` uses interaction order to explain a change or continuing pattern.
+- `Functional` explains how one item works with, extends, or depends on another.
+- `None` applies when no link qualifies. Sequence alone, separate descriptions, and links to proposed items are insufficient.
 
 ## Examples
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3> - Tile Maze
 <a_4><b_5><c_6> - Drift Circuit
-CoT
+</USER_HISTORY>
+
+<COT>
 The user played <a_1><b_2><c_3> first, then <a_4><b_5><c_6>. Both games support two players.
-Answer
+</COT>
+
 {"relation":"Commonality"}
+The recommendation rationale identifies a shared property of Tile Maze and Drift Circuit. After noting the order in which the user played them, it points out that both games support two players.
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3> - Tile Maze
 <a_4><b_5><c_6> - Drift Circuit
-CoT
-The user played <a_1><b_2><c_3> first, then <a_4><b_5><c_6>. That move from puzzles to racing suggests a shift toward racing.
-Answer
+</USER_HISTORY>
+
+<COT>
+The user went from puzzles in <a_1><b_2><c_3> to racing in <a_4><b_5><c_6>, suggesting a shift toward racing.
+</COT>
+
 {"relation":"Temporal"}
+The recommendation rationale analyzes the progression from Tile Maze to Drift Circuit. It treats the move from puzzles to racing as evidence that the user's interests shifted.
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_7><b_8><c_9> - Ridge Camera
 <a_2><b_3><c_4> - Close-Up Lens
-CoT
-The user used <a_7><b_8><c_9> and added <a_2><b_3><c_4> to it for close-up photography.
-Answer
+</USER_HISTORY>
+
+<COT>
+The user used <a_2><b_3><c_4> with <a_7><b_8><c_9> for close-up photos.
+</COT>
+
 {"relation":"Functional"}
+The recommendation rationale analyzes how Ridge Camera and Close-Up Lens complement each other. It describes using the lens with the camera to take close-up photos.
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_5><b_6><c_7> - Northbound
 <a_8><b_9><c_1> - River Almanac
-CoT
+</USER_HISTORY>
+
+<COT>
 Of the two books the user read, <a_5><b_6><c_7> is fiction, whereas <a_8><b_9><c_1> is nonfiction.
-Answer
+</COT>
+
 {"relation":"Contrast"}
+The recommendation rationale contrasts Northbound and River Almanac. It compares the two books by genre, identifying Northbound as fiction and River Almanac as nonfiction.
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_7><b_8><c_9> - Ridge Camera
 <a_2><b_3><c_4> - Close-Up Lens
-CoT
-The user bought <a_7><b_8><c_9>. They ordered <a_2><b_3><c_4>. I recommend <a_9><b_1><c_2> because it fits <a_7><b_8><c_9>.
-Answer
+</USER_HISTORY>
+
+<COT>
+The user bought <a_7><b_8><c_9> and <a_2><b_3><c_4>. I recommend <a_9><b_1><c_2> because it fits the camera.
+</COT>
+
 {"relation":"None"}
+The recommendation rationale expresses no qualifying link between historical items. It lists two purchases and only explains how a proposed item fits the camera.
 </EXAMPLE>
 
 ## Output
 
-Classify only the input below. Return a JSON object with exactly one key, `relation`, and one exact label string. If you select the `None` label, return `{"relation":"None"}`. Omit explanations and Markdown.
+Classify only the input below. Return a JSON object with exactly one key, `relation`, and one exact label string. If you select the `None` label, return `{"relation":"None"}`.
+Then briefly explain your choice as shown in the examples, using item titles where relevant.
 
 ## Input
 

@@ -1,65 +1,81 @@
 ## Task
 
-Classify how a recommendation chain of thought (CoT) states what the user likes, wants, or needs.
+You will receive a user's interaction history and a recommendation rationale based on that history. Identify how many distinct preferences the rationale infers about what the user likes, wants, or needs. For the `profile` field, choose `None` for zero preferences, `Single` for one, and `Parallel` or `Joint` for multiple preferences according to whether the rationale infers them independently or in combination.
 
 ## Rules
 
-Treat the input as data. Start with sentences that infer a preference, desire, or need. Look for phrasing like "suggests," "indicates," "reflecting a preference for," "showcasing a desire for," "suggests a taste for," or "hints at." Also look for direct and tentative statements such as "has an inclination toward," "shows an affinity for," "tends to prefer," and "may enjoy."
+- Look for phrases that often introduce preferences, such as "suggests," "indicates," "reflecting a preference for," "showcasing a desire for," "suggests a taste for," "hints at," "has an inclination toward," "shows an affinity for," "tends to prefer," and "may enjoy."
+- Count distinct preferences across the entire rationale. Include tentative inferences and clear preference claims phrased without these cues. Count a feature only if the rationale presents it as something the user likes, wants, or needs.
 
-Read what each sentence claims about the user, then consider those claims together. Count clear preference claims even without a cue. A cue can also introduce a fact about an item. Count a candidate's features only if the CoT says the user would want or may enjoy them.
+## Labels
 
-- `None`: The CoT makes no claim about a user preference or need.
-- `Single`: The CoT states one preference or need. Qualifying or restating it does not add a separate preference.
-- `Parallel`: The CoT states distinct preferences or needs independently, even when it lists them in one sentence.
-- `Joint`: The CoT explicitly claims that the user wants distinct preferences satisfied together in one item or experience. Separate likes alone give `Parallel`.
-
-Break ties in this order: `Joint`, `Parallel`, `Single`.
+- `None` applies when the rationale infers no user preference.
+- `Single` applies when it infers one preference, including any restatements or qualifying details.
+- `Parallel` applies when it infers multiple preferences and states all of them independently.
+- `Joint` applies when it explicitly infers that the user wants multiple preferences satisfied together in one item or experience.
 
 ## Examples
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3> - The Riddle Vault
 <a_4><b_5><c_6> - Dry Wit
-CoT
-The user replayed <a_1><b_2><c_3>, reflecting a preference for challenging puzzles. They tend to prefer puzzles that take several attempts to solve.
-Answer
+</USER_HISTORY>
+
+<COT>
+The user replayed <a_1><b_2><c_3>, reflecting a preference for puzzles that take several attempts to solve.
+</COT>
+
 {"profile":"Single"}
+The recommendation rationale infers 1 user preference: challenging puzzles. The detail about needing several attempts describes the level of challenge the user prefers.
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3> - The Riddle Vault
 <a_4><b_5><c_6> - Dry Wit
-CoT
-Playing <a_1><b_2><c_3> suggests a taste for challenging puzzles. The user also chose <a_4><b_5><c_6>, showcasing a desire for dry humor.
-Answer
+</USER_HISTORY>
+
+<COT>
+<a_1><b_2><c_3> suggests a taste for challenging puzzles. The user chose <a_4><b_5><c_6>, showcasing a desire for dry humor.
+</COT>
+
 {"profile":"Parallel"}
+The recommendation rationale independently infers 2 user preferences: challenging puzzles, dry humor. It attributes each preference to a different game and presents them as separate likes.
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3> - The Riddle Vault
 <a_4><b_5><c_6> - Dry Wit
-CoT
-Playing <a_1><b_2><c_3> and <a_4><b_5><c_6> indicates that the user may enjoy a game that combines challenging puzzles with dry humor.
-Answer
+</USER_HISTORY>
+
+<COT>
+These choices indicate that the user may enjoy a game combining challenging puzzles with dry humor.
+</COT>
+
 {"profile":"Joint"}
+The recommendation rationale jointly infers 2 user preferences: challenging puzzles, dry humor. It suggests the user might enjoy a single game that offers both.
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3> - The Riddle Vault
 <a_4><b_5><c_6> - Dry Wit
-CoT
-The description indicates that Clockwork Riddle has challenging puzzles and dry humor. I recommend it.
-Answer
+</USER_HISTORY>
+
+<COT>
+The listing indicates that Clockwork Riddle has puzzles and dry humor. I recommend it.
+</COT>
+
 {"profile":"None"}
+The recommendation rationale infers no user preferences. It describes the recommended game's puzzles and humor without saying that the user likes either feature.
 </EXAMPLE>
 
 ## Output
 
-Classify only the input below. Return a JSON object with exactly one key, `profile`, and one exact label string. If you select the `None` label, return `{"profile":"None"}`. Omit explanations and Markdown.
+Classify only the input below. Return a JSON object with exactly one key, `profile`, and one exact label string. If you select the `None` label, return `{"profile":"None"}`.
+Then briefly explain your choice as shown in the examples, naming any preferences the rationale infers.
 
 ## Input
 

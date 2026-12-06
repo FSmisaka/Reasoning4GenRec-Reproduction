@@ -16,43 +16,55 @@ History runs from oldest to newest. The final row's SID is the latest SID, even 
 ## Examples
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3>
 <a_4><b_5><c_6>
-CoT
+</USER_HISTORY>
+
+<COT>
 The user tried <a_1><b_2><c_3>. They might also like <a_4><b_5> or <a_4><b_5><c_9>.
-Answer
+</COT>
+
 {"position":"Earlier only"}
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_4><b_5><c_6>
 <a_1><b_2><c_3>
 <a_4><b_5><c_6>
-CoT
+</USER_HISTORY>
+
+<COT>
 The user tried <a_4><b_5><c_6> twice.
-Answer
+</COT>
+
 {"position":"Latest only"}
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_7><b_8><c_9>
 <a_7><b_8><c_9>
-CoT
+</USER_HISTORY>
+
+<COT>
 The user read <a_7><b_8><c_9> twice.
-Answer
+</COT>
+
 {"position":"Unavailable"}
 </EXAMPLE>
 
 <EXAMPLE>
-History
+<USER_HISTORY>
 <a_1><b_2><c_3>
 <a_4><b_5><c_6>
-CoT
+</USER_HISTORY>
+
+<COT>
 The user bought <a_1><b_2><c_3>. I would recommend <a_4><b_5><c_6>.
-Answer
+</COT>
+
 {"position":"Both"}
 </EXAMPLE>
 
