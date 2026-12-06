@@ -44,6 +44,10 @@ class JudgeResponseSampler:
         self.samples = []
         self.submitted_count = 0
         self.fallback_count = 0
+        self.dimension_counts = {
+            dimension: dict.fromkeys(("submitted_count", "parsed_count", "fallback_count"), 0)
+            for dimension in SCORE_KEYS
+        }
 
     def add(self, pair, response_a, response_b, scores):
         self.seen += 1
@@ -67,6 +71,16 @@ class JudgeResponseSampler:
                 "completion_tokens": response.completion_tokens,
                 "types": response.types,
             }
+            if response.dimension_responses is not None:
+                sample[side]["dimension_responses"] = {
+                    dimension: {
+                        "label": result.label,
+                        "raw_response": result.raw_response,
+                        "finish_reason": result.finish_reason,
+                        "completion_tokens": result.completion_tokens,
+                    }
+                    for dimension, result in response.dimension_responses.items()
+                }
         if slot == len(self.samples):
             self.samples.append(sample)
         else:
@@ -264,6 +278,7 @@ def configure_reward(cfg, category, meta, args, *, overrides=None, judge_respons
         if judge_responses is not None:
             judge_responses.submitted_count = addon.scorer.n_calls
             judge_responses.fallback_count = addon.scorer.n_fallback
+            judge_responses.dimension_counts = addon.scorer.dimension_counts
         return results
 
     return score, settings
@@ -695,6 +710,7 @@ def main(argv=None, cfg=None, *, select_batches=None):
                 "parsed_count": judge_responses.submitted_count - judge_responses.fallback_count,
                 "fallback_count": judge_responses.fallback_count,
             },
+            "classification_requests_by_dimension": judge_responses.dimension_counts,
             "judge_response_samples": judge_responses.samples,
         })
     with atomic_output(out) as handle:

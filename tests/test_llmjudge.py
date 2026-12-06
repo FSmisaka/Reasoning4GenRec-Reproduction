@@ -1,6 +1,8 @@
 """LLM-Judge CoT 相似度 scorer 单测(不依赖网络 / vLLM 服务)。"""
 
+import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,11 +18,11 @@ from src.reward.interdiv.llmjudge import (  # noqa: E402
     BLOCK_SEP,
     HistoryLookup,
     LLMJudge,
-    parse_types,
+    parse_type,
     render_block,
     split_block,
 )
-from src.reward.interdiv.judge_scoring import score_type_pair  # noqa: E402
+from src.reward.interdiv.judge_scoring import TYPE_LABELS, score_type_pair  # noqa: E402
 from src.reward.interdiv.reward import InterQueryDiversityAddon  # noqa: E402
 
 SCORE_KEYS = ("position", "relation", "profile")
@@ -51,29 +53,31 @@ def test_score_type_pair(dimension, a_type, b_type, score):
     assert score_type_pair(dimension, b_type, a_type) == score
 
 
-def test_parse_types_accepts_bare_and_fenced_json():
-    reply = json.dumps(TYPES)
-    assert parse_types(reply) == TYPES
-    assert parse_types(f"```json\n{reply}\n```") == TYPES
+@pytest.mark.parametrize(("dimension", "label"), TYPES.items())
+def test_parse_type_accepts_bare_and_fenced_json(dimension, label):
+    reply = json.dumps({dimension: label})
+    assert parse_type(reply, dimension) == label
+    assert parse_type(f"```json\n{reply}\n```", dimension) == label
 
 
-def test_parse_types_prefers_final_classification_object():
-    earlier = json.dumps({"position": TYPES["position"]})
-    assert parse_types(f"Draft {earlier}\n{json.dumps(TYPES)}") == TYPES
-    assert parse_types(f"Draft {json.dumps(TYPES)}\n{earlier}") is None
+def test_parse_type_prefers_final_classification_object():
+    assert parse_type('Draft {"profile":"Single"}\n{"profile":"Joint"}', "profile") == "Joint"
+    assert parse_type('Draft {"profile":"Single"}\n{"relation":"None"}', "profile") is None
 
 
 @pytest.mark.parametrize("output", [
     '',
-    '{"position": 4, "relation": 1, "profile": 2}',
+    '{"profile": 2}',
     json.dumps(TYPES)[:-1],
-    json.dumps({"position": "Both", "relation": "None"}),
-    json.dumps({**TYPES, "profile": "Commonality"}),
-    json.dumps({**TYPES, "relation": None}),
-    json.dumps({dim: {"a_type": label, "b_type": label} for dim, label in TYPES.items()}),
+    json.dumps(TYPES),
+    '{"relation": "None"}',
+    '{"profile": "Joint", "score": 4}',
+    '{"profile": "Commonality"}',
+    '{"profile": null}',
+    '{"profile": {"a_type": "Joint", "b_type": "Single"}}',
 ])
-def test_parse_types_requires_a_complete_valid_classification(output):
-    assert parse_types(output) is None
+def test_parse_type_requires_a_valid_label_for_the_requested_dimension(output):
+    assert parse_type(output, "profile") is None
 
 
 def test_block_round_trip():
@@ -85,18 +89,17 @@ def test_block_round_trip():
     assert BLOCK_SEP in block
 
 
-def test_prompt_template_placeholders():
-    judge = LLMJudge()
-    assert "coverage" not in judge.template.lower()
-    assert judge.template.count("{{history}}") == 1
-    assert judge.template.count("{{cot}}") == 1
-
-
-def test_prompt_output_requests_only_types():
-    output = LLMJudge().template.split("## Output", 1)[1].split("## Input", 1)[0]
-    assert "one label string" in output
+@pytest.mark.parametrize("dimension", SCORE_KEYS)
+def test_prompt_has_one_example_per_label_and_one_live_input(dimension):
+    template = LLMJudge().templates[dimension]
+    examples, after = template.split("## Examples", 1)[1].split("## Output", 1)
+    output, live_input = after.split("## Input", 1)
+    replies = re.findall(r"^\{.*\}$", examples, re.MULTILINE)
+    assert sorted(parse_type(reply, dimension) for reply in replies) == sorted(TYPE_LABELS[dimension])
+    assert f"`{dimension}`" in output
     assert "score" not in output.lower()
-    assert parse_types(output) is None
+    assert template.count("{{history}}") == live_input.count("{{history}}") == 1
+    assert template.count("{{cot}}") == live_input.count("{{cot}}") == 1
 
 
 def test_history_lookup_from_csv(tmp_path):
@@ -131,16 +134,18 @@ def test_judge_similarity_and_diversity_from_scores():
     assert judge.diversities(a, [b, b]) == pytest.approx([5 / 12, 5 / 12])
 
 
-@pytest.mark.parametrize(("base_url", "local"), [
-    ("http://127.0.0.1:52073/v1", True),
-    ("http://localhost:8000/v1", True),
-    ("http://[::1]:8000/v1", True),
-    ("https://judge.example/v1", False),
+@pytest.mark.parametrize(("base_url", "local", "model"), [
+    ("http://127.0.0.1:52073/v1", True, "Qwen3-8B"),
+    ("http://localhost:8000/v1", True, "Qwen3-1.7B"),
+    ("http://[::1]:8000/v1", True, "SIDReasoner-Stage1"),
+    ("https://judge.example/v1", False, "Qwen3-8B"),
 ])
-def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_url, local):
+def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_url, local, model):
     scores = dict(zip(SCORE_KEYS, (2, 4, 1)))
     fallback = dict.fromkeys(SCORE_KEYS, 2)
     requests = []
+    pending = 0
+    peak_pending = 0
     replies = {
         "First game": TYPES,
         "Other game": OTHER_TYPES,
@@ -157,14 +162,20 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
             self.chat = SimpleNamespace(completions=self)
 
         async def create(self, **request):
-            assert request["model"] == "Qwen3-8B"
-            assert request["max_tokens"] > 64
+            nonlocal pending, peak_pending
+            assert request["model"] == model
             prompt = request["messages"][0]["content"]
-            assert prompt.count("<USER_HISTORY>") == prompt.count("<COT>") == 1
-            game = next(game for game in replies if f"- {game}\n" in prompt)
-            requests.append(game)
+            instructions, live_input = prompt.rsplit("## Input", 1)
+            assert live_input.count("<USER_HISTORY>") == live_input.count("<COT>") == 1
+            dimension, = (dim for dim in SCORE_KEYS if f'"{dim}":' in instructions)
+            game = next(game for game in replies if f"- {game}\n" in live_input)
+            requests.append((game, dimension))
+            pending += 1
+            peak_pending = max(pending, peak_pending)
+            await asyncio.sleep(0)
+            pending -= 1
             choice = SimpleNamespace(
-                message=SimpleNamespace(content=json.dumps(replies[game])),
+                message=SimpleNamespace(content=json.dumps({dimension: replies[game][dimension]})),
                 finish_reason="stop",
             )
             return SimpleNamespace(choices=[choice], usage=SimpleNamespace(completion_tokens=29))
@@ -175,7 +186,7 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
         AsyncOpenAI=FakeClient, DefaultAsyncHttpxClient=SimpleNamespace,
     ))
-    judge = LLMJudge(base_url=base_url)
+    judge = LLMJudge(base_url=base_url, model=model, concurrency=2)
     a, b, c = [render_block([f"{GT} - {game}"], "Same CoT") for game in replies]
     pairs = [(a, b), (a, c), (b, a), (a, b), (c, b)]
     observed = []
@@ -184,16 +195,26 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
     assert judge.similarities(pairs) == pytest.approx([7 / 12, 0.5, 7 / 12, 7 / 12, 0.5])
     assert judge.last_scores == [scores, fallback, scores, scores, fallback]
     assert judge.last_parsed == [True, False, True, True, False]
-    assert sorted(requests) == sorted(replies)
+    assert sorted(requests) == sorted((game, dim) for game in replies for dim in SCORE_KEYS)
+    assert peak_pending == 2
     assert judge.n_calls == 3
     assert judge.n_fallback == 1
+    assert judge.dimension_counts == {
+        "position": {"submitted_count": 3, "parsed_count": 3, "fallback_count": 0},
+        "relation": {"submitted_count": 3, "parsed_count": 3, "fallback_count": 0},
+        "profile": {"submitted_count": 3, "parsed_count": 2, "fallback_count": 1},
+    }
     _, a_reply, b_reply, _ = observed[0]
     assert observed[1][1] is a_reply
     assert observed[2][1] is b_reply
     assert observed[1][2].types is None
+    assert observed[1][2].dimension_responses["position"].label == "Both"
+    assert observed[1][2].dimension_responses["profile"].label is None
     assert a_reply.types == TYPES
-    assert json.loads(a_reply.raw_response) == TYPES
-    assert (a_reply.finish_reason, a_reply.completion_tokens) == ("stop", 29)
+    assert json.loads(a_reply.raw_response) == {
+        dim: response.raw_response for dim, response in a_reply.dimension_responses.items()
+    }
+    assert (a_reply.finish_reason, a_reply.completion_tokens) == ("stop", 87)
 
     assert judge.similarities([]) == []
     assert judge.last_parsed == judge.last_scores == []

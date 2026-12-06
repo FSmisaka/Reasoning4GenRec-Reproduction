@@ -36,11 +36,11 @@ R'_{q,i} = R_{q,i} + λ(t) * I_{q,i} * clip( γ^{T_{q,i}} * d(o_{q,i}), 0, σ )
   或 `niche`(小众物品多样性, 三个分量的设计见第 8 节):
   `sim(a,b) = |G_n(a)∩G_n(b)| / |G_n(a)∪G_n(b)|`(n-gram 集合 Jaccard,
   `ngram_n` 控阶数), `TD = 1 - sim`。`make <ds>-sidreasoner-rl-ngram`
-  即 Jaccard 版。`llmjudge` 默认用 Qwen3-8B 标注单条 CoT 的引用位置（`position`）、
-  物品关系（`relation`）和偏好推断结构（`profile`）。同一批次中相同的历史和 CoT
-  共享这组三个标签，Python 用 `src/reward/interdiv/judge_scoring.py` 在内存中查表得到
-  配对分数，`sim = mean/4`。
-  提示词见 `src/reward/interdiv/judge_prompt.txt`，训练入口为
+  即 Jaccard 版。`llmjudge` 默认用一个 Qwen3-8B 服务和三个 few-shot prompt，分别标注单条 CoT
+  的引用位置（`position`）、物品关系（`relation`）和偏好推断结构（`profile`）。同一批次中
+  相同的历史和 CoT 每维只请求一次。Python 用 `src/reward/interdiv/judge_scoring.py` 在内存中
+  查表得到配对分数，`sim = mean/4`。
+  提示词见 `src/reward/interdiv/judge_prompt_{position,relation,profile}.txt`，训练入口为
   `make <ds>-sidreasoner-rl-beam-llmjudge`。
 - `BLEU_sym(a,b) = (BLEU(ref=a,cand=b) + BLEU(ref=b,cand=a)) / 2`,
   口径与 DIVER 官方 `calculate_belu_matrix` 一致:
@@ -240,7 +240,7 @@ make games-sidreasoner-reward-curves ARGS="--metrics logs/Video_Games/rolloutbea
 |---|---|
 | `src/reward/user_represent/{__init__,registry,base,sasrec_encoder,bge_mean_encoder}.py` | 用户表征编码器接口 + 注册表(SASRec / BGE 均值) |
 | `src/data/sidreasoner_user_embed.py` | 离线 User Embedding 提取脚本(parquet → npz) |
-| `src/reward/interdiv/{__init__,bleu,llmjudge,similarity,cot_utils,user_store,neighbor,shaping,reward}.py` + `judge_prompt.txt` | BLEU / n-gram Jaccard / LLM-Judge 语义相似度 / CoT 与成功判定 / 缓存查表 / Top-K 检索 / 塑形(add·mul) / 编排 |
+| `src/reward/interdiv/{__init__,bleu,llmjudge,similarity,cot_utils,user_store,neighbor,shaping,reward}.py` + `judge_prompt_{position,relation,profile}.txt` | BLEU / n-gram Jaccard / LLM-Judge 语义相似度 / CoT 与成功判定 / 缓存查表 / Top-K 检索 / 塑形(add·mul) / 编排 |
 | `src/reward/interdiv/niche.py` + `src/data/sidreasoner_niche_preprocess.py` | Niche 小众物品多样性 scorer(c1/c2/c3)与离线预处理(第 8 节) |
 | `src/reward/direct_recommendation_interdiv.py` | verl BatchRewardManager 入口(正确性 reward x 多样性 reward;`correctness_reward_type` 旧名 `base_reward_type` 兼容) |
 | `scripts/sidreasoner/user_embed.sh` + `rl_bleu.sh` / `rl_ngram.sh` / `rl_beam_bleu.sh` / `rl_beam_ngram.sh` / `rl_beam_llmjudge.sh` / `rl_beam_niche.sh` / `rl_div.sh` | 提取 / 训练命令包装(正确性 x 多样性矩阵) |
@@ -425,10 +425,14 @@ JSON 在 `summary.diversity`、`summary.correctness`、`summary.total` 下报告
   所有待打分的对都计入 `submitted_pair_count`，包括只有一个有效邻居的 rollout 和
   推荐未命中的候选。`parsed_pair_count` 统计两端标签均解析成功的对，这些对进入分数分布。
   其余对计入 `fallback_pair_count`，每维五个分档均保留。
-- **LLM Judge 分类请求**写入 `reward_specific.classification_requests`。分别统计单条
-  CoT 分类的请求数、解析成功数和失败数。`reward_specific.judge_response_samples` 抽样
-  至多 100 个配对，`a` 和 `b` 各自记录 CoT、历史、原始回复、解析后的类型和输出 token 数等信息，
-  `scores` 记录查表后的逐维分数。
+- **LLM Judge 分类请求**写入 `reward_specific.classification_requests`。`submitted_count`
+  按批次内去重的 CoT 计数，三个标签均有效时计入 `parsed_count`，其余计入 `fallback_count`。
+  `reward_specific.classification_requests_by_dimension` 按 `position`、`relation`、`profile`
+  分别统计这三个计数。`reward_specific.judge_response_samples` 抽样至多 100 个配对，`a` 和 `b`
+  各自记录 CoT 和历史。`dimension_responses` 按维度记录原始回复、解析标签、结束原因和输出
+  token 数。汇总 `raw_response` 是以维度为键的 JSON 字符串，`completion_tokens` 汇总三个请求的
+  输出 token 数。三个标签均有效时，`types` 记录整组标签。`scores` 记录逐维分数，任一端有维度
+  解析失败时三个维度均回退到 2 分。
 - **案例**以一条符合条件的候选 CoT 及其全部实际参考 CoT 为一组。若超过 100 组，
   按 `--case-seed` 等概率抽样 100 组。JSON 保留双方各自的 TD 和最终 reward、
   双方历史、参考的用户相似度与逐对 TD（该 reward 支持时）。LLM Judge 案例使用上述

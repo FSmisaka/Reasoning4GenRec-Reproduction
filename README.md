@@ -347,8 +347,9 @@ make games-sidreasoner-think MODEL=checkpoints/RecRL_Reasoning/Video_Games_stage
 
 ## LLM-Judge 多样性 reward
 
-Judge 结合一条 CoT 和对应的用户历史，标注引用位置（`position`）、物品关系
-（`relation`）和偏好推断结构（`profile`）。同一批次中相同的历史和 CoT 只分类一次。
+同一个 vLLM 服务加载一份 Qwen3 权重，通过三个英文 few-shot prompt 分别判断一条 CoT 的引用位置
+（`position`）、物品关系（`relation`）和偏好推断结构（`profile`）。同一批次中相同的历史和 CoT
+每个维度只请求一次。每个请求只返回该维度的标签。
 Python 在内存中查表得到每个配对的 0–4 分，`sim = mean/4`，`TD = 1 - sim`。
 
 ```bash
@@ -370,11 +371,10 @@ CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-rl-beam-llmjudge
 CUDA_VISIBLE_DEVICES=0 JUDGE_MODEL=SIDReasoner-Stage1 make games-sidreasoner-rl-beam-llmjudge
 ```
 
-- 探针和训练各自启动同卡 Judge，等模型就绪后再执行任务，结束时关闭服务。模型目录
-  默认为 `../Qwen3-8B`，可用 `JUDGE_MODEL_PATH` 覆盖。探针凭缓存计算
-  beam 正确性分和邻居，默认使用 CPU，GPU 上只加载 Judge。
-- 使用 vLLM OpenAI 兼容服务（`/v1/chat/completions`）。每个请求只输出一条 CoT 的
-  三个标签。请求使用 `enable_thinking=false` 和 temperature=0。
+- 上述 Make 入口为探针或训练各托管一个同卡 Judge，默认加载 `../Qwen3-8B`。运行任一入口时可设置
+  `JUDGE_MODEL=Qwen3-1.7B`，使用 `model.base_model` 配置的基础模型。
+  可用 `JUDGE_MODEL_PATH` 指定权重目录。探针用 CPU 计算 beam 正确性分和邻居。
+- vLLM 请求使用 `enable_thinking=false` 和 temperature=0。三个维度共用一个并发上限。
 - `JUDGE_URL` 指定外部 Judge，`JUDGE_AUTOSTART=0` 使用配置中的地址。`JUDGE_MODEL`
   是服务模型名。托管模式可用 `JUDGE_MEMORY_GIB`、`JUDGE_MAX_MODEL_LEN` 和
   `JUDGE_CONCURRENCY` 覆盖 Judge 的预算、上下文上限和并发。
@@ -388,9 +388,9 @@ CUDA_VISIBLE_DEVICES=0 JUDGE_MODEL=SIDReasoner-Stage1 make games-sidreasoner-rl-
   CUDA_VISIBLE_DEVICES=0 make games-sidreasoner-reward-probe-mini \
     ARGS="--diversity llmjudge --correctness rollout-beam --judge-stage1 --out results/reward_probe/Video_Games_stage2_test_rollout-beam_llmjudge_stage1_mini.json"
   ```
-- 任一端的分类解析失败时，该配对全维回退到 2 分。训练日志 `judge_calls` /
-  `judge_fallback` 统计分类请求及解析失败数。探针另报逐对分数分布，以及每条至少有两个
-  成功评分邻居的 rollout 的相似度均值和总体标准差。探针参数与 JSON 指标见
+- 任一端有维度解析失败时，该配对全维回退到 2 分。训练日志 `judge_calls` 和
+  `judge_fallback` 按批次内去重的 CoT 计数。探针另报三个维度各自的请求和解析统计、逐对分数
+  分布，以及至少有两个成功评分邻居的 rollout 的相似度统计。探针参数与 JSON 指标见
   [离线 reward 探针](docs/sidreasoner_inter_query_diversity.md#7-离线-reward-探针)。
 
 ### A800 80 GiB 的单卡起步预算
@@ -398,10 +398,12 @@ CUDA_VISIBLE_DEVICES=0 JUDGE_MODEL=SIDReasoner-Stage1 make games-sidreasoner-rl-
 | 阶段 | Judge 预算 | Judge 上下文 / 并发上限 | Stage 3 显存参数 |
 | --- | ---: | --- | --- |
 | 已有缓存的离线探针 | 40 GiB | 4,096 / 64 | — |
-| Stage 3 训练 | 22 GiB | 4,096 / 16 | rollout 预算 0.25（20 GiB）、最多 96 条活动序列，actor / old log-prob / ref 每个 micro-batch 最多 8,192 tokens |
+| Stage 3，Qwen3-8B Judge | 22 GiB | 4,096 / 16 | rollout 预算 0.25（20 GiB） |
+| Stage 3，Qwen3-1.7B 或 Stage 1 Judge | 14 GiB | 16,384 / 16 | rollout 预算 0.35（28 GiB） |
 
-Stage 3 保留每批 256 个 query、每个 query 16 条 rollout。Qwen3-8B Judge 的 BF16
-权重约 15.26 GiB。并发是活动序列上限，实际可同时处理的序列数取决于请求长度与可用 KV cache。
+Stage 3 每批 256 个 query、每个 query 16 条 rollout。rollout 最多 96 条活动序列，actor、old log-prob
+和 ref 的 micro-batch 各最多 8,192 tokens。Qwen3-8B 的 BF16 权重约 15.26 GiB。Judge 的实际并发
+取决于请求长度与可用 KV cache。
 
 训练的 FP32 actor 权重、梯度和 AdamW 两份状态约 25.65 GiB。将其与 22 GiB Judge
 和 20 GiB rollout 预算相加，按 79.25 GiB 空闲量计算留出约 11.60 GiB。这个差额用于

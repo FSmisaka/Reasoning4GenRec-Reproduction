@@ -224,6 +224,14 @@ def test_llmjudge_probe_manages_local_service_and_preserves_external_overrides(t
     assert events[-2]["model_path"] == str(env_path)
     assert explicit_alias["judge_model"] == "explicit-alias"
 
+    monkeypatch.delenv("JUDGE_MODEL_PATH")
+    monkeypatch.setenv("JUDGE_MODEL", "Qwen3-1.7B")
+    small_judge = settings()
+    assert events[-2]["model_path"] == "configured-base"
+    assert small_judge["judge_model"] == "Qwen3-1.7B"
+    monkeypatch.delenv("JUDGE_MODEL")
+    monkeypatch.setenv("JUDGE_MODEL_PATH", str(env_path))
+
     monkeypatch.delenv("JUDGE_AUTOSTART")
     large_judge = settings(["--judge-model-path", str(checkpoint)])
     assert events[-2] == {"profile": "probe", "model_name": "Qwen3-8B", "concurrency": None,
@@ -275,6 +283,7 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
     monkeypatch.setenv("DATASET", "games")
     monkeypatch.setenv("SID_SET", "official")
     monkeypatch.setenv("JUDGE_AUTOSTART", "0")
+    monkeypatch.delenv("JUDGE_MODEL", raising=False)
     total, batch_size = 12, 6
     embeddings = tmp_path / "users.npz"
     np.savez(
@@ -298,6 +307,7 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
         "inter_query_diversity": {"user_embedding_path": str(embeddings)},
     }}
     expected = {}
+    requests = []
     labels_by_cot = {
         SHARED: {"position": "Both", "relation": "None", "profile": "Single"},
         RARE: {"position": "Latest only", "relation": "Functional", "profile": "Joint"},
@@ -309,19 +319,25 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
 
         async def create(self, *, messages, **kwargs):
             prompt = messages[0]["content"]
-            history = prompt.split("<USER_HISTORY>\n", 1)[1].split("\n</USER_HISTORY>", 1)[0]
-            cot = prompt.split("<COT>\n", 1)[1].split("\n</COT>", 1)[0]
+            instructions, prompt_input = prompt.rsplit("## Input", 1)
+            history = prompt_input.split("<USER_HISTORY>\n", 1)[1].split("\n</USER_HISTORY>", 1)[0]
+            cot = prompt_input.split("<COT>\n", 1)[1].split("\n</COT>", 1)[0]
+            dimension, = (key for key in labels_by_cot[cot] if f'"{key}":' in instructions)
             key = (history, cot)
-            assert key not in expected
-            index = len(expected)
-            parsed = not history.endswith("Game 2")
-            labels = labels_by_cot[cot] if parsed else None
-            raw = f"Reply {index}\n" + (json.dumps(labels) if parsed else '{"position":')
+            dimension_responses = expected.setdefault(key, {})
+            assert dimension not in dimension_responses
+            requests.append(kwargs["model"])
+            index = len(requests)
+            parsed = dimension != "relation" or not history.endswith("Game 2")
+            label = labels_by_cot[cot][dimension] if parsed else None
+            raw = f"Reply {index}\n" + (
+                json.dumps({dimension: label}) if parsed else '{"relation":'
+            )
             reason = "stop" if parsed else "length"
-            tokens = None if index % 10 == 0 else (35 if parsed else 320)
-            expected[key] = {
-                "history": history, "cot": cot, "raw_response": raw,
-                "finish_reason": reason, "completion_tokens": tokens, "types": labels,
+            tokens = None if index % 10 == 0 else (8 if parsed else 32)
+            dimension_responses[dimension] = {
+                "raw_response": raw, "finish_reason": reason,
+                "completion_tokens": tokens, "label": label,
             }
             if parsed:
                 await asyncio.sleep(0)
@@ -348,14 +364,20 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
     assert all(sum(counts.values()) == 100 for counts in distribution["counts"].values())
     assert distribution["counts"]["relation"]["4"] == 100
     assert len(expected) == total * 2
+    assert requests == ["Qwen3-8B"] * (total * 2 * 3)
     assert specific["classification_requests"] == {
         "submitted_count": 24, "parsed_count": 22, "fallback_count": 2,
+    }
+    assert specific["classification_requests_by_dimension"] == {
+        "position": {"submitted_count": 24, "parsed_count": 24, "fallback_count": 0},
+        "relation": {"submitted_count": 24, "parsed_count": 22, "fallback_count": 2},
+        "profile": {"submitted_count": 24, "parsed_count": 24, "fallback_count": 0},
     }
     samples = specific["judge_response_samples"]
     assert len(samples) == len({(sample["a"]["raw_response"], sample["b"]["raw_response"])
                                 for sample in samples}) == 100
     responses = [sample[side] for sample in samples for side in ("a", "b")]
-    assert {response["finish_reason"] for response in responses} == {"stop", "length"}
+    assert {response["finish_reason"] for response in responses} == {"stop", "mixed"}
     assert any(response["completion_tokens"] is None for response in responses)
     reused_failures = Counter(response["raw_response"] for response in responses
                               if response["types"] is None)
@@ -363,7 +385,15 @@ def test_llmjudge_probe_samples_response_metadata_across_batches(tmp_path, monke
     for sample in samples:
         a, b = sample["a"], sample["b"]
         for response in (a, b):
-            assert response == expected[response["history"], response["cot"]]
+            observed = response["dimension_responses"]
+            assert observed == expected[response["history"], response["cot"]]
+            assert json.loads(response["raw_response"]) == {
+                dim: value["raw_response"] for dim, value in observed.items()
+            }
+            labels = {dim: value["label"] for dim, value in observed.items()}
+            assert response["types"] == (None if None in labels.values() else labels)
+            tokens = [value["completion_tokens"] for value in observed.values()]
+            assert response["completion_tokens"] == (None if None in tokens else sum(tokens))
         parsed = a["types"] is not None and b["types"] is not None
         assert sample["parsed"] is parsed
         if not parsed:

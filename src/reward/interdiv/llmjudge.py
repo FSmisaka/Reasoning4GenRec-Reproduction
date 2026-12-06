@@ -1,6 +1,6 @@
 """LLM-as-a-Judge CoT 相似度 scorer(vLLM OpenAI 兼容接口, 异步批量)。
 
-Judge 独立标注每条 CoT 的 position / relation / profile，同批复用分类。
+同一 Judge 用独立提示词标注每条 CoT 的 position / relation / profile，同批复用分类。
 Python 对配对标签查表计算 sim = mean(score) / 4，diversity = 1 - sim。
 
 块(block)协议: judge 需要用户历史, 而 DiverBleu/NgramJaccard 的
@@ -17,11 +17,11 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from src.reward.interdiv.judge_scoring import FALLBACK_SCORE, SCORE_KEYS, TYPE_LABELS, score_type_pair
 
-_PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_prompt.txt")
 BLOCK_SEP = "\n<<COT>>\n"
 _TEMPLATE_FIELD = re.compile(r"\{\{(history|cot)\}\}")
 _TYPE_OBJECT = re.compile(rf'\{{\s*"(?:{"|".join(SCORE_KEYS)})"\s*:')
@@ -36,8 +36,8 @@ def split_block(block: str) -> tuple:
     return history, cot
 
 
-def parse_types(text: str) -> dict[str, str] | None:
-    """Read one validated label per dimension from the last classification object."""
+def parse_type(text: str, dimension: str) -> str | None:
+    """Read the requested dimension's label from the final classification object."""
     objects = list(_TYPE_OBJECT.finditer(text or ""))
     if not objects:
         return None
@@ -46,13 +46,18 @@ def parse_types(text: str) -> dict[str, str] | None:
     except json.JSONDecodeError:
         return None
 
-    types = {}
-    for dimension, allowed in TYPE_LABELS.items():
-        label = obj.get(dimension)
-        if label not in allowed:
-            return None
-        types[dimension] = label
-    return types
+    if len(obj) != 1:
+        return None
+    label = obj.get(dimension)
+    return label if label in TYPE_LABELS[dimension] else None
+
+
+@dataclass(frozen=True, slots=True)
+class JudgeDimensionResponse:
+    label: str | None
+    raw_response: str | None = None
+    finish_reason: str | None = None
+    completion_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +66,7 @@ class JudgeClassification:
     raw_response: str | None = None
     finish_reason: str | None = None
     completion_tokens: int | None = None
+    dimension_responses: dict[str, JudgeDimensionResponse] | None = None
 
 
 class HistoryLookup:
@@ -111,7 +117,6 @@ class LLMJudge:
         self,
         base_url: str = "http://localhost:8000/v1",
         model: str = "Qwen3-8B",
-        prompt_path: str = _PROMPT_PATH,
         concurrency: int = 32,
         temperature: float = 0.0,
         max_tokens: int = 320,
@@ -121,10 +126,17 @@ class LLMJudge:
         self.concurrency = int(concurrency)
         self.temperature = float(temperature)
         self.max_tokens = int(max_tokens)
-        with open(prompt_path) as f:
-            self.template = f.read()
+        self.templates = {
+            dim: Path(__file__).with_name(f"judge_prompt_{dim}.txt").read_text(encoding="utf-8")
+            for dim in SCORE_KEYS
+        }
+        # CoT-level counters for comparison with earlier probe runs.
         self.n_calls = 0
         self.n_fallback = 0
+        self.dimension_counts = {
+            dim: {"submitted_count": 0, "parsed_count": 0, "fallback_count": 0}
+            for dim in SCORE_KEYS
+        }
         # 两端均解析成功的配对，与最近一次 judge_pairs 的输入对齐。
         self.last_parsed = []
         # 最近一次 similarities 使用的逐维分数，含训练回退分。
@@ -143,11 +155,9 @@ class LLMJudge:
         sem = asyncio.Semaphore(self.concurrency)
         observe = self.response_observer
 
-        async def one(block: str) -> JudgeClassification:
-            history, cot = split_block(block)
-            fields = {"history": history, "cot": cot}
-            prompt = _TEMPLATE_FIELD.sub(lambda match: fields[match[1]], self.template)
+        async def classify_dimension(dimension: str, fields: dict[str, str]) -> JudgeDimensionResponse:
             async with sem:
+                prompt = _TEMPLATE_FIELD.sub(lambda match: fields[match[1]], self.templates[dimension])
                 r = await client.chat.completions.create(
                     model=self.model,
                     temperature=self.temperature,
@@ -155,19 +165,41 @@ class LLMJudge:
                     messages=[{"role": "user", "content": prompt}],
                     extra_body={"chat_template_kwargs": {"enable_thinking": False}},
                 )
-            self.n_calls += 1
             choice = r.choices[0]
             raw = choice.message.content
-            types = parse_types(raw or "")
+            label = parse_type(raw or "", dimension)
+            counts = self.dimension_counts[dimension]
+            counts["submitted_count"] += 1
+            counts["parsed_count" if label is not None else "fallback_count"] += 1
+            if observe is None:
+                return JudgeDimensionResponse(label)
+            return JudgeDimensionResponse(
+                label, raw, getattr(choice, "finish_reason", None),
+                getattr(getattr(r, "usage", None), "completion_tokens", None),
+            )
+
+        async def one(block: str) -> JudgeClassification:
+            history, cot = split_block(block)
+            fields = {"history": history, "cot": cot}
+            responses = await asyncio.gather(*(classify_dimension(dim, fields) for dim in SCORE_KEYS))
+            by_dim = dict(zip(SCORE_KEYS, responses, strict=True))
+            labels = {dim: reply.label for dim, reply in by_dim.items() if reply.label is not None}
+            types = labels if len(labels) == len(SCORE_KEYS) else None
+            self.n_calls += 1
             if types is None:
                 self.n_fallback += 1
             if observe is None:
                 return JudgeClassification(types)
+            # Preserve endpoint-level fields alongside each untouched reply.
+            reasons = {reply.finish_reason for reply in responses}
+            tokens = [reply.completion_tokens for reply in responses if reply.completion_tokens is not None]
             return JudgeClassification(
-                types,
-                raw,
-                getattr(choice, "finish_reason", None),
-                getattr(getattr(r, "usage", None), "completion_tokens", None),
+                types=types,
+                raw_response=json.dumps({dim: reply.raw_response for dim, reply in by_dim.items()},
+                                        ensure_ascii=False),
+                finish_reason=reasons.pop() if len(reasons) == 1 else "mixed",
+                completion_tokens=sum(tokens) if len(tokens) == len(responses) else None,
+                dimension_responses=by_dim,
             )
 
         try:
@@ -176,7 +208,7 @@ class LLMJudge:
             await client.close()
 
     def judge_pairs(self, pairs: list) -> list:
-        """同批每条 (history, CoT) 只分类一次，两端类型查表得到逐维分数。"""
+        """同批每条 (history, CoT) 在每个维度只分类一次，配对时查表。"""
         self.last_parsed = []
         pairs = list(pairs)
         if not pairs:
