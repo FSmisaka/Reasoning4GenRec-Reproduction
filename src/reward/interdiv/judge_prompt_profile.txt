@@ -1,38 +1,114 @@
 ## Task
 
-You will receive a user's interaction history and a recommendation rationale based on that history. Identify the distinct user preferences inferred by the rationale and determine how these preferences are organized.
+You will receive a user's interaction history and a recommendation rationale based on that history. Identify the distinct user preferences inferred by the rationale and determine whether the rationale establishes a meaningful relationship between those preferences.
 
 Select exactly one label: `None`, `Single`, `Parallel`, or `Joint`.
 
-## Rules
+## Decision Procedure
 
-- Evaluate the entire rationale, including its concluding paragraphs.
-- Count a preference only when the rationale presents it as something the user likes, wants, values, or needs. Include tentative inferences.
-- Do not count item properties unless the rationale attributes them to a user preference. Do not infer additional preferences from the history yourself.
-- Count semantically distinct preferences. Treat restatements, synonyms, and qualifying details of the same preference as one preference.
-- The number of historical items, cited SIDs, or preference-related phrases does not determine the number of preferences.
-- Distinguish substantive preference integration from simple aggregation. Listing multiple preferences together, or recommending an item containing those preferences, does not by itself establish a joint preference.
-- If the rationale contains both independent and substantive joint preference inferences, select `Joint`.
+Follow these steps in order. Do not select a label before completing the relevant steps.
 
-## Labels
+### Step 1: Extract preferences
 
-- `None`: The rationale infers no user preference. Describing historical or recommended items without attributing their properties to the user's interests is insufficient.
-- `Single`: The rationale infers exactly one distinct user preference, including its restatements and qualifying details.
-- `Parallel`: The rationale infers multiple distinct preferences but does not explain a meaningful connection between them. This includes simply summarizing or aggregating preferences into a recommendation.
-- `Joint`: The rationale explicitly integrates at least two distinct preferences into a meaningful combined requirement. It explains how the preferences complement, constrain, balance, or interact with each other, or why satisfying them together matters to the user.
+Read the entire rationale and identify every concrete property that the rationale presents as something the user likes, wants, values, or needs.
 
-Words such as "combine," "blend," "both," and "balance" are not sufficient evidence of `Joint` by themselves. Judge the underlying reasoning rather than the wording.
+- Include explicit and tentative preference inferences.
+- Include preferences expressed in the concluding paragraphs.
+- Exclude item properties that are not attributed to the user's preferences.
+- Do not infer additional preferences from the user history yourself.
+
+### Step 2: Count distinct preferences
+
+Remove genuine synonyms, restatements, and qualifying details that do not introduce a new preference dimension.
+
+Two preferences are distinct if an item can satisfy one without necessarily satisfying the other.
+
+For example, storytelling, cooperative gameplay, realistic graphics, character customization, portability, and platform compatibility are distinct preferences.
+
+Do not merge multiple concrete preferences into a broad category such as "immersive gaming experiences," "engaging gameplay," or "enhanced gaming experiences."
+
+The number of historical items, cited SIDs, sentences, or preference-related phrases does not determine the number of preferences.
+
+- If there are zero distinct preferences, return `None`.
+- If there is exactly one distinct preference, return `Single`.
+- If there are two or more distinct preferences, proceed to Step 3. Do not return `Single`.
+
+### Step 3: Identify preference integration
+
+For multiple preferences, determine whether the rationale explicitly explains a meaningful relationship between at least two of them.
+
+Ask:
+
+- Does one preference support or enable the satisfaction of another?
+- Does one preference constrain, modify, or balance another?
+- Does the rationale explain why satisfying these preferences together creates a particular desired experience?
+
+Return `Joint` only if at least one such relationship is explicitly established by the rationale.
+
+Otherwise, return `Parallel`.
+
+Do not introduce a relationship that the rationale itself does not explain.
+
+## Label Boundaries
+
+### None
+
+No user preference is inferred.
+
+Describing historical items, listing item properties, or recommending an item without attributing its properties to the user's interests is insufficient.
+
+### Single
+
+Exactly one distinct user preference is inferred.
+
+Multiple historical items may provide evidence for the same preference. Restatements and qualifying details of that preference do not increase the preference count.
+
+Do not classify multiple concrete preferences as Single merely because they contribute to the same general goal.
+
+### Parallel
+
+Two or more distinct preferences are inferred, but no meaningful relationship between them is explicitly established.
+
+Parallel includes:
+
+- Inferring different preferences from different historical items.
+- Inferring multiple preferences from a single historical item.
+- Summarizing multiple preferences under a broad theme.
+- Recommending an item that satisfies multiple preferences.
+- Expressing a desire for an item that combines multiple preferences without explaining how or why those preferences interact.
+
+Simply satisfying multiple preferences together does not establish Joint.
+
+### Joint
+
+Two or more distinct preferences are inferred, and the rationale explicitly explains how or why at least two of them should be satisfied in relation to each other.
+
+A qualifying relationship may involve complementarity, dependency, conditionality, constraint, trade-off, or interaction.
+
+The rationale must provide a specific explanation of the relationship. Generic claims that combining preferences produces a better or more immersive experience are insufficient.
+
+If independent preferences coexist with a substantive joint preference, return Joint.
+
+## Critical Distinctions
+
+- Multiple preferences are not necessarily Joint.
+- Multiple preferences contributing to one broad goal are not Single.
+- Multiple preferences satisfied by one item are not necessarily Joint.
+- Relationships between historical items are not necessarily relationships between user preferences.
+- Words such as "combine," "blend," "balance," "complement," and "both" do not establish Joint without a specific explanation.
+
+When considering Joint, identify the exact passage that explains the interaction between preferences. If no such passage exists, return Parallel.
 
 ## Examples
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
-<a_4><b_5><c_6> - Dry Wit
+<a_1><b_2><c_3> - Puzzle Adventure
+<a_4><b_5><c_6> - Comic Journey
 </USER_HISTORY>
 
 <COT>
-The Riddle Vault contains challenging puzzles, while Dry Wit features humorous dialogue. I recommend Clockwork Riddle because it contains both features.
+Puzzle Adventure contains challenging puzzles, while Comic Journey features humorous dialogue. I recommend Clockwork Adventure because it contains both features.
 </COT>
 
 {"profile":"None"}
@@ -40,12 +116,12 @@ The Riddle Vault contains challenging puzzles, while Dry Wit features humorous d
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
+<a_1><b_2><c_3> - Puzzle Adventure
 <a_4><b_5><c_6> - Logic Tower
 </USER_HISTORY>
 
 <COT>
-The user's engagement with <a_1><b_2><c_3> suggests a preference for challenging puzzles. Their interest in <a_4><b_5><c_6> further indicates that they enjoy difficult problems requiring several attempts to solve.
+The user's engagement with <a_1><b_2><c_3> indicates a preference for challenging puzzles. Their interest in <a_4><b_5><c_6> further suggests that they enjoy difficult puzzles requiring repeated attempts.
 </COT>
 
 {"profile":"Single"}
@@ -53,12 +129,12 @@ The user's engagement with <a_1><b_2><c_3> suggests a preference for challenging
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
-<a_4><b_5><c_6> - Dry Wit
+<a_1><b_2><c_3> - Narrative Adventure
+<a_4><b_5><c_6> - Cooperative Combat
 </USER_HISTORY>
 
 <COT>
-The user's engagement with <a_1><b_2><c_3> suggests a preference for challenging puzzles. Their choice of <a_4><b_5><c_6> indicates an appreciation for dry humor.
+The user's engagement with <a_1><b_2><c_3> indicates an appreciation for rich storytelling, while <a_4><b_5><c_6> suggests an interest in cooperative gameplay. Both preferences reflect a broader desire for immersive gaming experiences.
 </COT>
 
 {"profile":"Parallel"}
@@ -66,12 +142,12 @@ The user's engagement with <a_1><b_2><c_3> suggests a preference for challenging
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
-<a_4><b_5><c_6> - Dry Wit
+<a_1><b_2><c_3> - Narrative Adventure
+<a_4><b_5><c_6> - Cooperative Combat
 </USER_HISTORY>
 
 <COT>
-The user appears to enjoy challenging puzzles based on <a_1><b_2><c_3>, while <a_4><b_5><c_6> reflects a taste for dry humor. Overall, the user may enjoy a game that combines challenging puzzles with dry humor.
+The user's engagement with <a_1><b_2><c_3> indicates an appreciation for rich storytelling, while <a_4><b_5><c_6> suggests an interest in cooperative gameplay. Overall, the user may enjoy games that combine rich narratives with cooperative gameplay.
 </COT>
 
 {"profile":"Parallel"}
@@ -79,12 +155,12 @@ The user appears to enjoy challenging puzzles based on <a_1><b_2><c_3>, while <a
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
-<a_4><b_5><c_6> - Dry Wit
+<a_1><b_2><c_3> - Narrative Adventure
+<a_4><b_5><c_6> - Cooperative Combat
 </USER_HISTORY>
 
 <COT>
-The user enjoys challenging puzzles but also appreciates dry humor. Humor may help relieve the frustration of repeatedly attempting difficult puzzles, suggesting a preference for games that maintain intellectual challenge while keeping failure entertaining.
+The user's engagement with <a_1><b_2><c_3> indicates an appreciation for rich storytelling, while <a_4><b_5><c_6> suggests an interest in cooperative gameplay. The user may particularly enjoy games where players must make collective narrative decisions, allowing their cooperation to influence how the story develops.
 </COT>
 
 {"profile":"Joint"}
@@ -92,12 +168,11 @@ The user enjoys challenging puzzles but also appreciates dry humor. Humor may he
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_7><b_8><c_9> - Open World Adventure
-<a_2><b_3><c_4> - Narrative Quest
+<a_1><b_2><c_3> - Racing Simulator
 </USER_HISTORY>
 
 <COT>
-The user appears to enjoy open-world exploration and rich storytelling. They may also appreciate detailed graphics and engaging combat. Overall, they would likely enjoy an immersive game featuring exploration, storytelling, graphics, and combat.
+The user's engagement with <a_1><b_2><c_3> suggests that they value realistic driving physics, extensive vehicle customization, and competitive multiplayer. These preferences indicate an appreciation for immersive racing experiences.
 </COT>
 
 {"profile":"Parallel"}
@@ -105,12 +180,41 @@ The user appears to enjoy open-world exploration and rich storytelling. They may
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_7><b_8><c_9> - Open World Adventure
-<a_2><b_3><c_4> - Narrative Quest
+<a_1><b_2><c_3> - Portable Console
+<a_4><b_5><c_6> - Fantasy Adventure
+<a_7><b_8><c_9> - Action Combat
 </USER_HISTORY>
 
 <COT>
-The user's engagement with <a_7><b_8><c_9> suggests a desire for freedom of exploration, while <a_2><b_3><c_4> indicates an appreciation for meaningful narratives. Rather than treating exploration and storytelling as separate experiences, the user may prefer worlds where discovering new locations reveals additional parts of the story, making exploration itself narratively rewarding.
+The purchase of <a_1><b_2><c_3> suggests an inclination toward portable gaming systems. Their engagement with <a_4><b_5><c_6> reflects a preference for rich narratives and fantasy settings. Their interest in <a_7><b_8><c_9> indicates an appreciation for fast-paced combat. Overall, the user may enjoy immersive games that blend storytelling, exploration, and engaging action.
+</COT>
+
+{"profile":"Parallel"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Action Shooter
+<a_4><b_5><c_6> - Cooperative Campaign
+<a_7><b_8><c_9> - Narrative RPG
+</USER_HISTORY>
+
+<COT>
+The user's history suggests preferences for action-oriented gameplay, cooperative experiences, and rich storytelling. Overall, they may enjoy AAA games that offer a balance of action, cooperative play, and storytelling, providing a more engaging gaming experience.
+</COT>
+
+{"profile":"Parallel"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Classic Adventure Collection
+<a_4><b_5><c_6> - Modern Gaming Console
+<a_7><b_8><c_9> - Cross-platform Adapter
+</USER_HISTORY>
+
+<COT>
+The user's history suggests an appreciation for nostalgic gaming experiences and modern gaming hardware. Their interest in cross-platform adapters indicates that they value compatibility specifically because it allows them to revisit their favorite classic games on newer systems.
 </COT>
 
 {"profile":"Joint"}
@@ -124,22 +228,10 @@ The user's engagement with <a_7><b_8><c_9> suggests a desire for freedom of expl
 </USER_HISTORY>
 
 <COT>
-The user enjoys tactical combat, cooperative gameplay, and realistic graphics. Their interest in tactical and cooperative experiences suggests that they value combat systems in which teammates must coordinate complementary roles to overcome difficult encounters.
+The user enjoys tactical combat, cooperative gameplay, and realistic graphics. Their interest in tactical and cooperative experiences suggests that they particularly value combat systems in which teammates must coordinate complementary roles to overcome difficult encounters.
 </COT>
 
 {"profile":"Joint"}
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_1><b_2><c_3> - Racing Simulator
-</USER_HISTORY>
-
-<COT>
-The user may enjoy realistic driving physics, extensive vehicle customization, and competitive multiplayer based on their engagement with <a_1><b_2><c_3>.
-</COT>
-
-{"profile":"Parallel"}
 </EXAMPLE>
 
 ## Output
@@ -150,6 +242,8 @@ Classify only the input below. Return exactly ONE of the following JSON objects:
 - {"profile":"Single"}
 - {"profile":"Parallel"}
 - {"profile":"Joint"}
+
+Complete the preference extraction and counting steps before determining whether preference integration exists.
 
 Output only the JSON object. Do not include explanations, reasoning, Markdown code fences, XML tags, or additional text. Stop immediately after the closing brace.
 

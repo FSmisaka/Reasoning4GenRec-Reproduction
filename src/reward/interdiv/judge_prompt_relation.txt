@@ -2,34 +2,87 @@
 
 You will receive a user's interaction history and a recommendation rationale based on that history. Identify the relationship that the rationale explicitly establishes between historical items.
 
-Select exactly one label: `Commonality`, `Contrast`, `Temporal`, `Functional`, or `None`.
+Select exactly one label: `None`, `Commonality`, `Contrast`, `Temporal`, or `Functional`.
 
-## Rules
+## Decision Procedure
 
-- Only consider complete SIDs that exactly match entries in the user history. Ignore invalid SIDs, repeated references to the same item, and proposed items.
-- A qualifying relationship must involve at least two distinct historical items cited in the same or adjacent sentences, with nearby text clearly establishing a link between them. If fewer than two distinct valid historical SIDs are cited, return `None`.
-- Evaluate only relationships expressed by the rationale. Do not infer additional relationships from item titles, product knowledge, or the interaction history itself.
-- Distinguish item-level relationships from user-level preferences. Inferring multiple preferences from historical items does not necessarily establish a relationship between those items.
-- Read the entire rationale. If multiple relationships qualify, select the one that most directly supports the main conclusion. Break ties by preferring `Functional`, then `Temporal`, `Contrast`, and `Commonality`.
+Follow these steps in order.
 
-## Labels
+### Step 1: Identify eligible historical items
 
-- `Commonality`: The rationale explicitly identifies a property shared by two or more historical items. A general summary of the user's preferences is insufficient unless it attributes a shared property to the items.
-- `Contrast`: The rationale explicitly compares historical items and identifies a difference in their properties or roles. Describing different items separately is insufficient.
-- `Temporal`: The rationale uses interaction order to infer a change, progression, or continuation of the user's interests or behavior. Merely listing items chronologically or describing their shared properties is insufficient.
-- `Functional`: The rationale explains how one historical item works with, supports, extends, or depends on another specific historical item. Describing individual functions, grouping games with accessories, or stating that multiple items enhance the gaming experience is insufficient.
-- `None`: No relationship satisfies the above requirements. Separate item descriptions, independent preference inferences, and relationships involving proposed items do not qualify.
+- Extract complete SIDs from the rationale and match them exactly against the user history.
+- Ignore invalid SIDs, repeated references to the same item, and proposed items.
+- If fewer than two distinct valid historical SIDs are cited, return `None`.
+
+### Step 2: Identify explicit relationships
+
+Examine pairs of distinct historical items cited in the same or adjacent sentences. Nearby text must explicitly establish a relationship between them.
+
+Determine whether the rationale:
+
+- Identifies a shared property of the items (`Commonality`).
+- Compares the items along a meaningful dimension and identifies a difference (`Contrast`).
+- Uses their interaction order to infer a change, progression, or continuation (`Temporal`).
+- Explains how one item works with, supports, extends, or depends on another (`Functional`).
+
+Evaluate only relationships expressed in the rationale. Do not introduce relationships based on your own knowledge of the items.
+
+### Step 3: Select the label
+
+- If at least one relationship qualifies, select the relationship that most directly supports the main reasoning or conclusion.
+- If multiple relationships are equally relevant, select the one supported by the clearest textual evidence. If they remain equally supported, select the first qualifying relationship expressed in the rationale.
+- Return `None` only if no relationship qualifies.
+
+Do not favor any label by default.
+
+## Label Boundaries
+
+### Commonality
+
+Two or more historical items are explicitly described as sharing a property, category, theme, purpose, or gameplay feature.
+
+Statements such as "both games feature rich narratives" and "these titles share cooperative gameplay" establish Commonality.
+
+A shared item property remains a valid relationship even when it is subsequently used to infer a user preference. Do not reject Commonality merely because the rationale focuses on understanding the user.
+
+However, separately describing items and then summarizing the user's preferences does not establish Commonality.
+
+### Contrast
+
+Historical items are explicitly compared along a meaningful dimension, and their difference is used in the reasoning.
+
+Different item properties alone are insufficient. Words such as "while," "whereas," and "however" do not automatically establish Contrast.
+
+### Temporal
+
+The order of historical interactions contributes to an inference about the user's changing, developing, or persistent interests.
+
+The temporal order must contribute meaningfully to the inference. Merely listing items chronologically or describing a shared property is insufficient.
+
+### Functional
+
+The rationale explains a concrete functional connection between specific historical items, such as compatibility, joint use, extension, dependency, or complementary roles in a shared activity.
+
+Describing an item's functionality, grouping games with accessories, or stating that items improve the overall gaming experience is insufficient.
+
+A functional relationship involving a proposed item does not qualify.
+
+### None
+
+No qualifying relationship is explicitly established between historical items.
+
+Use None only after checking all four relationship types. The absence of a functional or temporal relationship does not imply None if an explicit commonality or contrast exists.
 
 ## Examples
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - Tile Maze
-<a_4><b_5><c_6> - Drift Circuit
+<a_1><b_2><c_3> - Adventure Quest
+<a_4><b_5><c_6> - Fantasy Journey
 </USER_HISTORY>
 
 <COT>
-The user played <a_1><b_2><c_3> first, followed by <a_4><b_5><c_6>. Both games support two players, suggesting an interest in cooperative gaming.
+The user's engagement with titles such as <a_1><b_2><c_3> and <a_4><b_5><c_6>, both of which feature rich narratives and exploration mechanics, suggests a strong preference for immersive adventure games.
 </COT>
 
 {"relation":"Commonality"}
@@ -37,12 +90,78 @@ The user played <a_1><b_2><c_3> first, followed by <a_4><b_5><c_6>. Both games s
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - Tile Maze
-<a_4><b_5><c_6> - Drift Circuit
+<a_1><b_2><c_3> - Adventure Quest
+<a_4><b_5><c_6> - Fantasy Journey
 </USER_HISTORY>
 
 <COT>
-While <a_1><b_2><c_3> emphasizes careful problem-solving, <a_4><b_5><c_6> demands quick reactions. This contrast suggests that the user enjoys different types of challenges.
+The user's engagement with <a_1><b_2><c_3> suggests an appreciation for rich narratives. Their choice of <a_4><b_5><c_6> indicates an interest in exploration mechanics. Overall, they may enjoy immersive adventure games combining storytelling and exploration.
+</COT>
+
+{"relation":"None"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Football League 24
+<a_4><b_5><c_6> - Football League 25
+<a_7><b_8><c_9> - Controller Charging Station
+</USER_HISTORY>
+
+<COT>
+The user's engagement with <a_1><b_2><c_3> and <a_4><b_5><c_6> demonstrates an interest in football simulation, as both titles feature realistic football gameplay. The purchase of <a_7><b_8><c_9> also indicates a preference for functional accessories that enhance the overall gaming experience.
+</COT>
+
+{"relation":"Commonality"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Gaming Headset
+<a_4><b_5><c_6> - Wireless Controller
+</USER_HISTORY>
+
+<COT>
+Both <a_1><b_2><c_3> and <a_4><b_5><c_6> are gaming accessories designed to improve the gaming experience. These purchases suggest that the user values high-quality gaming equipment.
+</COT>
+
+{"relation":"Commonality"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Racing Simulator
+<a_4><b_5><c_6> - Racing Wheel
+</USER_HISTORY>
+
+<COT>
+The user's engagement with <a_1><b_2><c_3> suggests an interest in realistic driving. Their subsequent purchase of <a_4><b_5><c_6> enables more precise steering within the simulator, indicating that the user values a more realistic and interactive driving experience.
+</COT>
+
+{"relation":"Functional"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Racing Simulator
+<a_4><b_5><c_6> - Racing Wheel
+</USER_HISTORY>
+
+<COT>
+The user's engagement with <a_1><b_2><c_3> indicates an interest in realistic driving. Their purchase of <a_4><b_5><c_6> suggests an appreciation for high-quality gaming accessories. Overall, they may enjoy products that enhance their gaming experience.
+</COT>
+
+{"relation":"None"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Solo Adventure
+<a_4><b_5><c_6> - Cooperative Adventure
+</USER_HISTORY>
+
+<COT>
+While <a_1><b_2><c_3> emphasizes individual progression and independent problem-solving, <a_4><b_5><c_6> requires players to collaborate. The difference in their social gameplay structures suggests that the user enjoys both independent and collaborative challenges.
 </COT>
 
 {"relation":"Contrast"}
@@ -50,12 +169,13 @@ While <a_1><b_2><c_3> emphasizes careful problem-solving, <a_4><b_5><c_6> demand
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_1><b_2><c_3> - Tile Maze
-<a_4><b_5><c_6> - Drift Circuit
+<a_1><b_2><c_3> - Fantasy RPG
+<a_4><b_5><c_6> - Tactical RPG
+<a_7><b_8><c_9> - Action Combat
 </USER_HISTORY>
 
 <COT>
-The user initially engaged with puzzles in <a_1><b_2><c_3> before moving toward fast-paced racing in <a_4><b_5><c_6>. This progression indicates a shift toward action-oriented gameplay.
+The user's earlier engagement with <a_1><b_2><c_3> emphasizes storytelling. Their subsequent selection of <a_4><b_5><c_6> introduces more strategic gameplay. As the selections progress toward <a_7><b_8><c_9>, there is a noticeable shift toward fast-paced combat, indicating an evolving interest in action-oriented experiences.
 </COT>
 
 {"relation":"Temporal"}
@@ -63,25 +183,12 @@ The user initially engaged with puzzles in <a_1><b_2><c_3> before moving toward 
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_7><b_8><c_9> - Racing Simulator
-<a_2><b_3><c_4> - Racing Wheel
+<a_1><b_2><c_3> - Fantasy RPG
+<a_4><b_5><c_6> - Tactical RPG
 </USER_HISTORY>
 
 <COT>
-The user's purchase of <a_2><b_3><c_4> complements their earlier experience with <a_7><b_8><c_9>, allowing more precise steering and realistic control within the simulator.
-</COT>
-
-{"relation":"Functional"}
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_7><b_8><c_9> - Gaming Headset
-<a_2><b_3><c_4> - Wireless Controller
-</USER_HISTORY>
-
-<COT>
-Both <a_7><b_8><c_9> and <a_2><b_3><c_4> are gaming accessories designed to improve the gaming experience. The user appears to value high-quality gaming equipment.
+The user first played <a_1><b_2><c_3> and later played <a_4><b_5><c_6>. Both titles feature character progression and fantasy settings, suggesting an appreciation for role-playing games.
 </COT>
 
 {"relation":"Commonality"}
@@ -89,53 +196,28 @@ Both <a_7><b_8><c_9> and <a_2><b_3><c_4> are gaming accessories designed to impr
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_7><b_8><c_9> - Gaming Headset
-<a_2><b_3><c_4> - Racing Simulator
+<a_1><b_2><c_3> - Fantasy RPG
+<a_4><b_5><c_6> - Tactical RPG
 </USER_HISTORY>
 
 <COT>
-The purchase of <a_7><b_8><c_9> reflects a preference for immersive audio. The user's engagement with <a_2><b_3><c_4> suggests an interest in competitive racing. Overall, the user enjoys immersive and competitive gaming experiences.
+The user's engagement with <a_1><b_2><c_3> and <a_4><b_5><c_7> suggests an interest in role-playing games, as both titles feature character progression.
 </COT>
 
 {"relation":"None"}
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_7><b_8><c_9> - Racing Simulator
-<a_2><b_3><c_4> - Racing Wheel
-</USER_HISTORY>
-
-<COT>
-The user enjoys racing through <a_7><b_8><c_9> and <a_5><b_6><c_7>, both of which provide realistic driving experiences. I recommend a new racing accessory that complements the simulator.
-</COT>
-
-{"relation":"None"}
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_1><b_2><c_3> - Racing Simulator
-<a_4><b_5><c_6> - Racing Wheel
-<a_7><b_8><c_9> - Racing Pedals
-</USER_HISTORY>
-
-<COT>
-Both <a_4><b_5><c_6> and <a_7><b_8><c_9> are racing accessories. The wheel and pedals work together to provide realistic steering and braking in <a_1><b_2><c_3>. This setup suggests that the user values realistic driving simulation.
-</COT>
-
-{"relation":"Functional"}
 </EXAMPLE>
 
 ## Output
 
 Classify only the input below. Return exactly ONE of the following JSON objects:
 
+- {"relation":"None"}
 - {"relation":"Commonality"}
 - {"relation":"Contrast"}
 - {"relation":"Temporal"}
 - {"relation":"Functional"}
-- {"relation":"None"}
+
+Apply the decision procedure before selecting the label.
 
 Output only the JSON object. Do not include explanations, reasoning, Markdown code fences, XML tags, or additional text. Stop immediately after the closing brace.
 
