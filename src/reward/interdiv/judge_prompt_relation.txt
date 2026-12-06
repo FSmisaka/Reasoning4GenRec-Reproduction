@@ -1,19 +1,24 @@
 ## Task
 
-You will receive a user's interaction history and a recommendation rationale based on that history. Identify how the rationale analyzes items the user interacted with in relation to each other. Select `Commonality`, `Contrast`, `Temporal`, `Functional`, or `None` as the label for the `relation` field in the JSON result.
+You will receive a user's interaction history and a recommendation rationale based on that history. Identify the relationship that the rationale explicitly establishes between historical items.
+
+Select exactly one label: `Commonality`, `Contrast`, `Temporal`, `Functional`, or `None`.
 
 ## Rules
 
-- Focus on complete SIDs such as `<a_12><b_34><c_56>` and the text around them. Look for two distinct SIDs cited as past interactions in the same or adjacent sentences. Match both against the history, which runs from oldest to newest. Use nearby text that clearly refers to both items to identify the link.
-- If several links qualify, choose the one that most directly supports the main conclusion. Break ties by preferring `Functional`, then `Temporal`, `Contrast`, and `Commonality`.
+- Only consider complete SIDs that exactly match entries in the user history. Ignore invalid SIDs, repeated references to the same item, and proposed items.
+- A qualifying relationship must involve at least two distinct historical items cited in the same or adjacent sentences, with nearby text clearly establishing a link between them. If fewer than two distinct valid historical SIDs are cited, return `None`.
+- Evaluate only relationships expressed by the rationale. Do not infer additional relationships from item titles, product knowledge, or the interaction history itself.
+- Distinguish item-level relationships from user-level preferences. Inferring multiple preferences from historical items does not necessarily establish a relationship between those items.
+- Read the entire rationale. If multiple relationships qualify, select the one that most directly supports the main conclusion. Break ties by preferring `Functional`, then `Temporal`, `Contrast`, and `Commonality`.
 
 ## Labels
 
-- `Commonality` identifies a property the items share.
-- `Contrast` compares the items and identifies a difference in their properties or roles.
-- `Temporal` uses interaction order to explain a change or continuing pattern.
-- `Functional` explains how one item works with, extends, or depends on another.
-- `None` applies when no link qualifies. Sequence alone, separate descriptions, and links to proposed items are insufficient.
+- `Commonality`: The rationale explicitly identifies a property shared by two or more historical items. A general summary of the user's preferences is insufficient unless it attributes a shared property to the items.
+- `Contrast`: The rationale explicitly compares historical items and identifies a difference in their properties or roles. Describing different items separately is insufficient.
+- `Temporal`: The rationale uses interaction order to infer a change, progression, or continuation of the user's interests or behavior. Merely listing items chronologically or describing their shared properties is insufficient.
+- `Functional`: The rationale explains how one historical item works with, supports, extends, or depends on another specific historical item. Describing individual functions, grouping games with accessories, or stating that multiple items enhance the gaming experience is insufficient.
+- `None`: No relationship satisfies the above requirements. Separate item descriptions, independent preference inferences, and relationships involving proposed items do not qualify.
 
 ## Examples
 
@@ -24,11 +29,10 @@ You will receive a user's interaction history and a recommendation rationale bas
 </USER_HISTORY>
 
 <COT>
-The user played <a_1><b_2><c_3> first, then <a_4><b_5><c_6>. Both games support two players.
+The user played <a_1><b_2><c_3> first, followed by <a_4><b_5><c_6>. Both games support two players, suggesting an interest in cooperative gaming.
 </COT>
 
 {"relation":"Commonality"}
-The recommendation rationale identifies a shared property of Tile Maze and Drift Circuit. After noting the order in which the user played them, it points out that both games support two players.
 </EXAMPLE>
 
 <EXAMPLE>
@@ -38,72 +42,102 @@ The recommendation rationale identifies a shared property of Tile Maze and Drift
 </USER_HISTORY>
 
 <COT>
-The user went from puzzles in <a_1><b_2><c_3> to racing in <a_4><b_5><c_6>, suggesting a shift toward racing.
-</COT>
-
-{"relation":"Temporal"}
-The recommendation rationale analyzes the progression from Tile Maze to Drift Circuit. It treats the move from puzzles to racing as evidence that the user's interests shifted.
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_7><b_8><c_9> - Ridge Camera
-<a_2><b_3><c_4> - Close-Up Lens
-</USER_HISTORY>
-
-<COT>
-The user used <a_2><b_3><c_4> with <a_7><b_8><c_9> for close-up photos.
-</COT>
-
-{"relation":"Functional"}
-The recommendation rationale analyzes how Ridge Camera and Close-Up Lens complement each other. It describes using the lens with the camera to take close-up photos.
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_5><b_6><c_7> - Northbound
-<a_8><b_9><c_1> - River Almanac
-</USER_HISTORY>
-
-<COT>
-Of the two books the user read, <a_5><b_6><c_7> is fiction, whereas <a_8><b_9><c_1> is nonfiction.
+While <a_1><b_2><c_3> emphasizes careful problem-solving, <a_4><b_5><c_6> demands quick reactions. This contrast suggests that the user enjoys different types of challenges.
 </COT>
 
 {"relation":"Contrast"}
-The recommendation rationale contrasts Northbound and River Almanac. It compares the two books by genre, identifying Northbound as fiction and River Almanac as nonfiction.
 </EXAMPLE>
 
 <EXAMPLE>
 <USER_HISTORY>
-<a_7><b_8><c_9> - Ridge Camera
-<a_2><b_3><c_4> - Close-Up Lens
+<a_1><b_2><c_3> - Tile Maze
+<a_4><b_5><c_6> - Drift Circuit
 </USER_HISTORY>
 
 <COT>
-The user bought <a_7><b_8><c_9> and <a_2><b_3><c_4>. I recommend <a_9><b_1><c_2> because it fits the camera.
+The user initially engaged with puzzles in <a_1><b_2><c_3> before moving toward fast-paced racing in <a_4><b_5><c_6>. This progression indicates a shift toward action-oriented gameplay.
+</COT>
+
+{"relation":"Temporal"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_7><b_8><c_9> - Racing Simulator
+<a_2><b_3><c_4> - Racing Wheel
+</USER_HISTORY>
+
+<COT>
+The user's purchase of <a_2><b_3><c_4> complements their earlier experience with <a_7><b_8><c_9>, allowing more precise steering and realistic control within the simulator.
+</COT>
+
+{"relation":"Functional"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_7><b_8><c_9> - Gaming Headset
+<a_2><b_3><c_4> - Wireless Controller
+</USER_HISTORY>
+
+<COT>
+Both <a_7><b_8><c_9> and <a_2><b_3><c_4> are gaming accessories designed to improve the gaming experience. The user appears to value high-quality gaming equipment.
+</COT>
+
+{"relation":"Commonality"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_7><b_8><c_9> - Gaming Headset
+<a_2><b_3><c_4> - Racing Simulator
+</USER_HISTORY>
+
+<COT>
+The purchase of <a_7><b_8><c_9> reflects a preference for immersive audio. The user's engagement with <a_2><b_3><c_4> suggests an interest in competitive racing. Overall, the user enjoys immersive and competitive gaming experiences.
 </COT>
 
 {"relation":"None"}
-The recommendation rationale expresses no qualifying link between historical items. It lists two purchases and only explains how a proposed item fits the camera.
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_7><b_8><c_9> - Racing Simulator
+<a_2><b_3><c_4> - Racing Wheel
+</USER_HISTORY>
+
+<COT>
+The user enjoys racing through <a_7><b_8><c_9> and <a_5><b_6><c_7>, both of which provide realistic driving experiences. I recommend a new racing accessory that complements the simulator.
+</COT>
+
+{"relation":"None"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Racing Simulator
+<a_4><b_5><c_6> - Racing Wheel
+<a_7><b_8><c_9> - Racing Pedals
+</USER_HISTORY>
+
+<COT>
+Both <a_4><b_5><c_6> and <a_7><b_8><c_9> are racing accessories. The wheel and pedals work together to provide realistic steering and braking in <a_1><b_2><c_3>. This setup suggests that the user values realistic driving simulation.
+</COT>
+
+{"relation":"Functional"}
 </EXAMPLE>
 
 ## Output
 
-Classify only the input below. Your response must follow this exact format:
+Classify only the input below. Return exactly ONE of the following JSON objects:
 
-1. First line: exactly ONE of the following JSON objects:
+- {"relation":"Commonality"}
+- {"relation":"Contrast"}
+- {"relation":"Temporal"}
+- {"relation":"Functional"}
+- {"relation":"None"}
 
-    - {"relation":"Commonality"}
-    - {"relation":"Contrast"}
-    - {"relation":"Temporal"}
-    - {"relation":"Functional"}
-    - {"relation":"None"}
-
-2. Second line: a brief explanation in 1–2 sentences, using item titles where relevant.
-
-Always output the JSON object before the explanation, even when uncertain. Do not omit the JSON object.
-
-Do not use Markdown code fences, XML tags, additional JSON keys, multiple labels, or any text before the JSON object. Stop after the explanation.
+Output only the JSON object. Do not include explanations, reasoning, Markdown code fences, XML tags, or additional text. Stop immediately after the closing brace.
 
 ## Input
 

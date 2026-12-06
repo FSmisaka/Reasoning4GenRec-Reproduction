@@ -1,18 +1,27 @@
 ## Task
 
-You will receive a user's interaction history and a recommendation rationale based on that history. Identify how many distinct preferences the rationale infers about what the user likes, wants, or needs. For the `profile` field, choose `None` for zero preferences, `Single` for one, and `Parallel` or `Joint` for multiple preferences according to whether the rationale infers them independently or in combination.
+You will receive a user's interaction history and a recommendation rationale based on that history. Identify the distinct user preferences inferred by the rationale and determine how these preferences are organized.
+
+Select exactly one label: `None`, `Single`, `Parallel`, or `Joint`.
 
 ## Rules
 
-- Look for phrases that often introduce preferences, such as "suggests," "indicates," "reflecting a preference for," "showcasing a desire for," "suggests a taste for," "hints at," "has an inclination toward," "shows an affinity for," "tends to prefer," and "may enjoy."
-- Count distinct preferences across the entire rationale. Include tentative inferences and clear preference claims phrased without these cues. Count a feature only if the rationale presents it as something the user likes, wants, or needs.
+- Evaluate the entire rationale, including its concluding paragraphs.
+- Count a preference only when the rationale presents it as something the user likes, wants, values, or needs. Include tentative inferences.
+- Do not count item properties unless the rationale attributes them to a user preference. Do not infer additional preferences from the history yourself.
+- Count semantically distinct preferences. Treat restatements, synonyms, and qualifying details of the same preference as one preference.
+- The number of historical items, cited SIDs, or preference-related phrases does not determine the number of preferences.
+- Distinguish substantive preference integration from simple aggregation. Listing multiple preferences together, or recommending an item containing those preferences, does not by itself establish a joint preference.
+- If the rationale contains both independent and substantive joint preference inferences, select `Joint`.
 
 ## Labels
 
-- `None` applies when the rationale infers no user preference.
-- `Single` applies when it infers one preference, including any restatements or qualifying details.
-- `Parallel` applies when it infers multiple preferences and states all of them independently.
-- `Joint` applies when it explicitly infers that the user wants multiple preferences satisfied together in one item or experience.
+- `None`: The rationale infers no user preference. Describing historical or recommended items without attributing their properties to the user's interests is insufficient.
+- `Single`: The rationale infers exactly one distinct user preference, including its restatements and qualifying details.
+- `Parallel`: The rationale infers multiple distinct preferences but does not explain a meaningful connection between them. This includes simply summarizing or aggregating preferences into a recommendation.
+- `Joint`: The rationale explicitly integrates at least two distinct preferences into a meaningful combined requirement. It explains how the preferences complement, constrain, balance, or interact with each other, or why satisfying them together matters to the user.
+
+Words such as "combine," "blend," "both," and "balance" are not sufficient evidence of `Joint` by themselves. Judge the underlying reasoning rather than the wording.
 
 ## Examples
 
@@ -23,71 +32,126 @@ You will receive a user's interaction history and a recommendation rationale bas
 </USER_HISTORY>
 
 <COT>
-The user replayed <a_1><b_2><c_3>, reflecting a preference for puzzles that take several attempts to solve.
-</COT>
-
-{"profile":"Single"}
-The recommendation rationale infers 1 user preference: challenging puzzles. The detail about needing several attempts describes the level of challenge the user prefers.
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
-<a_4><b_5><c_6> - Dry Wit
-</USER_HISTORY>
-
-<COT>
-<a_1><b_2><c_3> suggests a taste for challenging puzzles. The user chose <a_4><b_5><c_6>, showcasing a desire for dry humor.
-</COT>
-
-{"profile":"Parallel"}
-The recommendation rationale independently infers 2 user preferences: challenging puzzles, dry humor. It attributes each preference to a different game and presents them as separate likes.
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
-<a_4><b_5><c_6> - Dry Wit
-</USER_HISTORY>
-
-<COT>
-These choices indicate that the user may enjoy a game combining challenging puzzles with dry humor.
-</COT>
-
-{"profile":"Joint"}
-The recommendation rationale jointly infers 2 user preferences: challenging puzzles, dry humor. It suggests the user might enjoy a single game that offers both.
-</EXAMPLE>
-
-<EXAMPLE>
-<USER_HISTORY>
-<a_1><b_2><c_3> - The Riddle Vault
-<a_4><b_5><c_6> - Dry Wit
-</USER_HISTORY>
-
-<COT>
-The listing indicates that Clockwork Riddle has puzzles and dry humor. I recommend it.
+The Riddle Vault contains challenging puzzles, while Dry Wit features humorous dialogue. I recommend Clockwork Riddle because it contains both features.
 </COT>
 
 {"profile":"None"}
-The recommendation rationale infers no user preferences. It describes the recommended game's puzzles and humor without saying that the user likes either feature.
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - The Riddle Vault
+<a_4><b_5><c_6> - Logic Tower
+</USER_HISTORY>
+
+<COT>
+The user's engagement with <a_1><b_2><c_3> suggests a preference for challenging puzzles. Their interest in <a_4><b_5><c_6> further indicates that they enjoy difficult problems requiring several attempts to solve.
+</COT>
+
+{"profile":"Single"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - The Riddle Vault
+<a_4><b_5><c_6> - Dry Wit
+</USER_HISTORY>
+
+<COT>
+The user's engagement with <a_1><b_2><c_3> suggests a preference for challenging puzzles. Their choice of <a_4><b_5><c_6> indicates an appreciation for dry humor.
+</COT>
+
+{"profile":"Parallel"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - The Riddle Vault
+<a_4><b_5><c_6> - Dry Wit
+</USER_HISTORY>
+
+<COT>
+The user appears to enjoy challenging puzzles based on <a_1><b_2><c_3>, while <a_4><b_5><c_6> reflects a taste for dry humor. Overall, the user may enjoy a game that combines challenging puzzles with dry humor.
+</COT>
+
+{"profile":"Parallel"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - The Riddle Vault
+<a_4><b_5><c_6> - Dry Wit
+</USER_HISTORY>
+
+<COT>
+The user enjoys challenging puzzles but also appreciates dry humor. Humor may help relieve the frustration of repeatedly attempting difficult puzzles, suggesting a preference for games that maintain intellectual challenge while keeping failure entertaining.
+</COT>
+
+{"profile":"Joint"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_7><b_8><c_9> - Open World Adventure
+<a_2><b_3><c_4> - Narrative Quest
+</USER_HISTORY>
+
+<COT>
+The user appears to enjoy open-world exploration and rich storytelling. They may also appreciate detailed graphics and engaging combat. Overall, they would likely enjoy an immersive game featuring exploration, storytelling, graphics, and combat.
+</COT>
+
+{"profile":"Parallel"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_7><b_8><c_9> - Open World Adventure
+<a_2><b_3><c_4> - Narrative Quest
+</USER_HISTORY>
+
+<COT>
+The user's engagement with <a_7><b_8><c_9> suggests a desire for freedom of exploration, while <a_2><b_3><c_4> indicates an appreciation for meaningful narratives. Rather than treating exploration and storytelling as separate experiences, the user may prefer worlds where discovering new locations reveals additional parts of the story, making exploration itself narratively rewarding.
+</COT>
+
+{"profile":"Joint"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Tactical Shooter
+<a_4><b_5><c_6> - Cooperative Campaign
+<a_7><b_8><c_9> - Visual Showcase
+</USER_HISTORY>
+
+<COT>
+The user enjoys tactical combat, cooperative gameplay, and realistic graphics. Their interest in tactical and cooperative experiences suggests that they value combat systems in which teammates must coordinate complementary roles to overcome difficult encounters.
+</COT>
+
+{"profile":"Joint"}
+</EXAMPLE>
+
+<EXAMPLE>
+<USER_HISTORY>
+<a_1><b_2><c_3> - Racing Simulator
+</USER_HISTORY>
+
+<COT>
+The user may enjoy realistic driving physics, extensive vehicle customization, and competitive multiplayer based on their engagement with <a_1><b_2><c_3>.
+</COT>
+
+{"profile":"Parallel"}
 </EXAMPLE>
 
 ## Output
 
-Classify only the input below. Your response must follow this exact format:
+Classify only the input below. Return exactly ONE of the following JSON objects:
 
-1. First line: exactly ONE of the following JSON objects:
+- {"profile":"None"}
+- {"profile":"Single"}
+- {"profile":"Parallel"}
+- {"profile":"Joint"}
 
-    - {"profile":"None"}
-    - {"profile":"Single"}
-    - {"profile":"Parallel"}
-    - {"profile":"Joint"}
-
-2. Second line: a brief explanation in 1–2 sentences, stating the number of distinct inferred preferences, naming them, and explaining the selected label.
-
-Always output the JSON object before the explanation, even when uncertain. Do not omit the JSON object.
-
-Do not use Markdown code fences, XML tags, additional JSON keys, multiple labels, or any text before the JSON object. Stop after the explanation.
+Output only the JSON object. Do not include explanations, reasoning, Markdown code fences, XML tags, or additional text. Stop immediately after the closing brace.
 
 ## Input
 
