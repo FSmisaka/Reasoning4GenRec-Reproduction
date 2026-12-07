@@ -68,6 +68,18 @@ def test_parse_type_prefers_final_classification_object():
     assert parse_type('Draft {"profile":"Single"}\n{"relation":"None"}', "profile") is None
 
 
+@pytest.mark.parametrize("fields", [
+    {"preferences": ["story", "cooperation"], "integration_evidence": None, "profile": "Parallel"},
+    {"integration_evidence": "Players shape the story together.", "profile": "Joint",
+     "preferences": ["story", "cooperation"]},
+    {"profile": "None", "preferences": [], "integration_evidence": None},
+])
+def test_parse_type_reads_profile_with_evidence(fields):
+    reply = json.dumps(fields)
+    assert parse_type(reply, "profile") == fields["profile"]
+    assert parse_type(f"```json\n{reply}\n```", "profile") == fields["profile"]
+
+
 @pytest.mark.parametrize("output", [
     '',
     '{"profile": 2}',
@@ -76,6 +88,8 @@ def test_parse_type_prefers_final_classification_object():
     '{"relation": "None"}',
     '{"profile": "Joint", "score": 4}',
     '{"profile": "Commonality"}',
+    '{"preferences": [], "integration_evidence": null}',
+    '{"preferences": [], "integration_evidence": null, "profile": "Commonality"}',
     '{"profile": null}',
     '{"profile": {"a_type": "Joint", "b_type": "Single"}}',
 ])
@@ -110,12 +124,12 @@ def test_judge_position_matches_distinct_history_sids(history, cot, expected):
 
 
 @pytest.mark.parametrize("dimension", ("relation", "profile"))
-def test_prompt_has_one_example_per_label_and_one_live_input(dimension):
+def test_prompt_examples_cover_labels_and_have_one_live_input(dimension):
     template = LLMJudge().templates[dimension]
     examples, after = template.split("## Examples", 1)[1].split("## Output", 1)
     output, live_input = after.split("## Input", 1)
     replies = re.findall(r"^\{.*\}$", examples, re.MULTILINE)
-    assert sorted(parse_type(reply, dimension) for reply in replies) == sorted(TYPE_LABELS[dimension])
+    assert {parse_type(reply, dimension) for reply in replies} == set(TYPE_LABELS[dimension])
     assert re.search(rf'`{dimension}`|"{dimension}"\s*:', output)
     assert "score" not in output.lower()
     assert template.count("{{history}}") == live_input.count("{{history}}") == 1
@@ -194,8 +208,11 @@ def test_judge_scores_types_and_falls_back_on_invalid_labels(monkeypatch, base_u
             peak_pending = max(pending, peak_pending)
             await asyncio.sleep(0)
             pending -= 1
+            payload = {dimension: replies[game][dimension]}
+            if dimension == "profile":
+                payload = {"preferences": ["story"], "integration_evidence": None, **payload}
             choice = SimpleNamespace(
-                message=SimpleNamespace(content=json.dumps({dimension: replies[game][dimension]})),
+                message=SimpleNamespace(content=json.dumps(payload)),
                 finish_reason="stop",
             )
             return SimpleNamespace(choices=[choice], usage=SimpleNamespace(completion_tokens=29))

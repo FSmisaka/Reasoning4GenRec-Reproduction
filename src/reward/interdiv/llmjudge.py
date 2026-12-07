@@ -26,7 +26,8 @@ from .cot_utils import SID_TRIPLET_RE
 
 BLOCK_SEP = "\n<<COT>>\n"
 _TEMPLATE_FIELD = re.compile(r"\{\{(history|cot)\}\}")
-_TYPE_OBJECT = re.compile(rf'\{{\s*"(?:{"|".join(SCORE_KEYS)})"\s*:')
+_PROFILE_EVIDENCE_FIELDS = ("preferences", "integration_evidence")
+_TYPE_OBJECT = re.compile(rf'\{{\s*"(?:{"|".join((*SCORE_KEYS, *_PROFILE_EVIDENCE_FIELDS))})"\s*:')
 
 
 def render_block(history_lines: list, cot: str) -> str:
@@ -69,7 +70,8 @@ def parse_type(text: str, dimension: str) -> str | None:
     except json.JSONDecodeError:
         return None
 
-    if len(obj) != 1:
+    allowed_fields = {"profile", *_PROFILE_EVIDENCE_FIELDS} if dimension == "profile" else {dimension}
+    if obj.keys() - allowed_fields:
         return None
     label = obj.get(dimension)
     return label if label in TYPE_LABELS[dimension] else None
