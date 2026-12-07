@@ -94,6 +94,8 @@ class InterQueryDiversityAddon:
         niche_only_success: bool = True,
         niche_encoder=None,
         require_trainer_step: bool = False,
+        niche_weights=(1.0, 1.0, 1.0),
+        niche_summary_scope: str = "summary",
     ):
         """device 仅用于 BxB 邻居矩阵乘, 默认 cpu: reward 在 verl driver
         进程执行, 默认用 cuda 会在 colocated GPU 上建 context 挤占显存。
@@ -167,6 +169,8 @@ class InterQueryDiversityAddon:
                     "cot_lexstats.json"
                 ),
                 summary_method=niche_summary_method,
+                niche_weights=niche_weights,
+                niche_summary_scope=niche_summary_scope,
                 sif_path=niche_sif_path or (
                     self._default_niche_path("sif_words.npz")
                     if str(niche_summary_method) == "sif"

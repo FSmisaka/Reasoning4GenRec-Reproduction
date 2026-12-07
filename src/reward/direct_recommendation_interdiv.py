@@ -129,6 +129,8 @@ def build_diversity_addon(kwargs: dict):
         niche_lexstats_path=kwargs.get("niche_lexstats_path"),
         niche_sif_path=kwargs.get("niche_sif_path"),
         niche_summary_method=str(kwargs.get("niche_summary_method", "sif")),
+        niche_weights=kwargs.get("niche_weights", (1.0, 1.0, 1.0)),
+        niche_summary_scope=str(kwargs.get("niche_summary_scope", "summary")),
         niche_embed_model=kwargs.get("niche_embed_model"),
         niche_embed_device=str(kwargs.get("niche_embed_device", "cpu")),
         niche_embed_batch_size=int(kwargs.get("niche_embed_batch_size", 64)),

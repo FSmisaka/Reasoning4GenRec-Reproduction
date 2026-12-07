@@ -261,7 +261,9 @@ CONFIG: Dict[str, Any] = {
             "niche_dict_path": None,        # 默认 <root>/niche/<Category>/popularity.json
             "niche_lexstats_path": None,    # 默认 .../cot_lexstats.json
             "niche_sif_path": None,         # 默认 .../sif_words.npz
-            "niche_summary_method": "sif",  # 第 3 项总结句度量: sif(Arora 2017, 默认) | tfidf(BM25 加权)
+            "niche_summary_method": "sif",  # 第 3 项文本向量: sif(Arora 2017, 默认) | tfidf(BM25 加权)
+            "niche_weights": [1.0, 1.0, 1.0],  # niche1/2/3 相对权重，按权重总和归一化
+            "niche_summary_scope": "summary",  # summary=最后一个 SID 所在句之后 | full=整条 CoT
             "niche_embed_model": "/data/jiangchumeng/wangyiyao/bge-base-en-v1.5",      # 第 2 项句子 embedding 模型: 可填本地目录(离线); None = NICHE_BGE_MODEL 环境变量 > BAAI/bge-base-en-v1.5
             "niche_embed_device": "cpu",    # reward 在 driver 端执行, 默认 CPU(可 cuda)
             "niche_embed_batch_size": 64,   # 句子 embedding 批大小

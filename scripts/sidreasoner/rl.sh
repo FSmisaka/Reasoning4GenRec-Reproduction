@@ -158,6 +158,7 @@ case "${INTER_DIV}" in
   *) INTER_DIV=False ;;
 esac
 INTERDIV_FLAGS=""
+niche_flags=()
 managed_judge=false
 judge_flags=()
 trainer_args=("$@")
@@ -167,9 +168,10 @@ if [[ "${INTER_DIV}" == "True" ]]; then
         IQD_SIM IQD_NGRAM_N IQD_COMBINE IQD_JURL IQD_JMODEL IQD_JCONC \
         IQD_NICHE_DICT IQD_NICHE_LEX IQD_NICHE_SIF IQD_NICHE_METHOD \
         IQD_NICHE_EMBMODEL IQD_NICHE_EMBDEV IQD_NICHE_EMBBS \
-        IQD_NICHE_EMBTHREADS IQD_NICHE_ONLYSUCC \
+        IQD_NICHE_EMBTHREADS IQD_NICHE_ONLYSUCC IQD_NICHE_WEIGHTS IQD_NICHE_SCOPE \
         < <(${PY} - <<'EOF'
 from config import load_config
+import json
 import os
 iqd = load_config("sidreasoner")["rl"].get("inter_query_diversity", {})
 cat = load_config("sidreasoner")["data"]["categories"][os.environ["DATASET"]]
@@ -193,7 +195,9 @@ print(enc, path, iqd.get("top_k_neighbors", 8), iqd.get("same_user_jaccard", 0.8
       iqd.get("niche_embed_model") or os.environ.get("NICHE_BGE_MODEL") or "BAAI/bge-base-en-v1.5",
       iqd.get("niche_embed_device", "cpu"), iqd.get("niche_embed_batch_size", 64),
       iqd.get("niche_embed_num_threads", 8),
-      ("true" if iqd.get("niche_only_success", True) else "false"))
+      ("true" if iqd.get("niche_only_success", True) else "false"),
+      json.dumps(iqd.get("niche_weights", [1.0, 1.0, 1.0]), separators=(",", ":")),
+      iqd.get("niche_summary_scope", "summary"))
 EOF
 )
   # INTER_DIV_METRIC 覆盖 config 的 similarity。
@@ -302,6 +306,8 @@ EOF
   fi
   # niche(小众物品)多样性的离线产物检查(其余度量忽略这些路径)
   if [[ "${IQD_SIM}" == "niche" ]]; then
+    niche_flags=("+custom_reward_function.reward_kwargs.niche_weights=${IQD_NICHE_WEIGHTS}"
+                 "+custom_reward_function.reward_kwargs.niche_summary_scope=${IQD_NICHE_SCOPE}")
     for f in "${IQD_NICHE_DICT}" "${IQD_NICHE_LEX}"; do
       if [[ ! -f "${f}" ]]; then
         echo "错误: 未找到 niche 离线产物 ${f}。" >&2
@@ -488,6 +494,7 @@ fi
     custom_reward_function.name="rule_base_reward" \
     ${REWARD_FLAGS} \
     ${INTERDIV_FLAGS} \
+    ${niche_flags[@]+"${niche_flags[@]}"} \
     ${judge_flags[@]+"${judge_flags[@]}"} \
     trainer.project_name="${PROJECT}" \
     trainer.experiment_name="${EXPERIMENT_NAME}" \

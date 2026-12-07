@@ -460,6 +460,12 @@ BLEU/ngram/llmjudge 完全一致, 只替换 d(o) 的计算:
 d(o_{q,i}) = ( c1 + c2 + c3 ) / 3
 ```
 
+`rl.inter_query_diversity.niche_weights` 指定 c1、c2、c3 的相对权重，
+分数为加权和除以权重总和。默认 `[1.0, 1.0, 1.0]`。
+要只使用整条 CoT 的 SIF 距离，设 `niche_weights = [0.0, 0.0, 1.0]`、
+`niche_summary_scope = "full"`，并选 `niche_summary_method = "sif"`。
+`niche_summary_scope` 默认为 `"summary"`。范围配置同时作用于当前 CoT 和邻居参考 CoT。
+
 **niche 物品定义**(离线统计): train split 的 dedup (user_id, item) 对计频
 (物品的独立交互用户数), 物品按频次降序排序后**物品数的后 80%** 为 niche
 (频次并列按物品 id 升序截断; index.json 全量物品参与, 零频物品自动 niche;

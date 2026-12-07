@@ -172,7 +172,7 @@ def scorer_assets(tmp_path):
     }
 
 
-def _make_scorer(assets, method="sif", encoder=None):
+def _make_scorer(assets, method="sif", encoder=None, **kwargs):
     # 默认注入 stub 编码器(c2 的句子 embedding), 避免 lazy 加载 BGE
     return NicheDiversityScorer(
         niche_dict_path=assets["pop"],
@@ -180,6 +180,7 @@ def _make_scorer(assets, method="sif", encoder=None):
         summary_method=method,
         sif_path=assets["sif"] if method == "sif" else None,
         encoder=encoder if encoder is not None else DictEncoder(),
+        **kwargs,
     )
 
 
@@ -365,6 +366,30 @@ def test_compute_many_averages_three_components(scorer_assets):
         [{"cot": cot, "refs": [ref], "history_items": np.asarray([0, 2])}]
     )
     assert out_np[0][0] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(("scope", "weights", "expected_td", "expected_c3"), [
+    ("summary", [1, 1, 1], 1 / 6, 0.0),
+    ("full", [0, 0, 1], 1.0, 1.0),
+    ("full", [2, 0, 6], 0.875, 1.0),
+])
+def test_niche_weights_and_sif_scope(scorer_assets, scope, weights, expected_td, expected_c3):
+    scorer = _make_scorer(scorer_assets, niche_summary_scope=scope, niche_weights=weights)
+    cot = "The niche item <a_2><b_2><c_2> suits adventure racing. Unknownword."
+    ref = "The popular item <a_0><b_0><c_0> suits puzzle folklore. Unknownword."
+    td, diag = scorer.compute_one(cot, refs=[ref, ""], history_items=[2, 3])
+
+    assert diag["niche_c1"] == 0.5
+    assert diag["niche_c2"] == 0.0
+    assert diag["niche_c3"] == pytest.approx(expected_c3)
+    assert diag["niche_c3_defined"] == int(scope == "full")
+    assert td == pytest.approx(expected_td)
+
+
+@pytest.mark.parametrize("weights", [[1, 1], [0, 0, 0], [-1, 1, 1], [1, 1, float("nan")]])
+def test_niche_rejects_invalid_weights(scorer_assets, weights):
+    with pytest.raises(ValueError, match="niche_weights"):
+        _make_scorer(scorer_assets, niche_weights=weights)
 
 
 def test_scorer_missing_artifacts_raise(tmp_path):

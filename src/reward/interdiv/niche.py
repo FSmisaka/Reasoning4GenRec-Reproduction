@@ -1,7 +1,7 @@
 """Niche(小众物品)多样性奖励 scorer。
 
 设计(详见 docs/sidreasoner_inter_query_diversity.md 第 8 节): 对一条 rollout
-CoT 计算 d = (c1 + c2 + c3) / 3, 三个分量:
+CoT 对三个分量求加权平均，默认 d = (c1 + c2 + c3) / 3:
 
 - c1 信息提取比例: |niche(CoT SID) ∩ niche(history)| / |niche(history)|,
   集合语义(重复只计一次); 分子限定在用户历史内(堵死"编造冷门 SID"的
@@ -10,10 +10,9 @@ CoT 计算 d = (c1 + c2 + c3) / 3, 三个分量:
   全大众"分成两个去重集合(mixed 句从两侧剔除, 避免句子与自身算相似度),
   句子过 BGE 编码后取两集合全对余弦的均值 sim, c2 = 1 - sim;
   任一侧为空时 c2 = 0;
-- c3 总结句相似度: 取 CoT 中最后一个 SID 所在句子之后的文本为总结段,
-  与 8 个相似用户 Reference CoT 的总结段比相似度(度量可选
-  sif=Arora et al. 2017 句向量 / tfidf=BM25 加权), c3 = 1 - mean cos;
-  无有效 Reference 或总结段为空时 c3 = 0。
+- c3 跨用户 CoT 距离: 比较当前 CoT 与邻居参考 CoT 的总结段或全文
+  (度量可选 sif=Arora et al. 2017 句向量 / tfidf=BM25 加权)，
+  c3 = 1 - mean cos; 当前文本无有效向量，或所有参考均无有效向量时 c3 = 0。
 
 离线产物(make <dataset>-sidreasoner-niche-data,
 src/data/sidreasoner_niche_preprocess.py, data/raw/Amazon/niche/<Category>/):
@@ -231,7 +230,7 @@ class NicheTextAnalyzer:
 
 
 class NicheDiversityScorer(NicheTextAnalyzer):
-    """Niche 多样性 d(c1+c2+c3)/3(接口与 DiverBleu/NgramJaccard 的
+    """Niche 三分量的加权平均(接口与 DiverBleu/NgramJaccard 的
     ``diversity`` 不同: 需要 CoT、Reference 列表与用户历史物品, 由
     InterQueryDiversityAddon 的 niche 分支批量调用)。
 
@@ -240,6 +239,8 @@ class NicheDiversityScorer(NicheTextAnalyzer):
         lexstats_path: cot_lexstats.json(必须)。
         summary_method: "sif"(默认, Arora et al. 2017 频率加权词向量平均
             + 减公共成分) | "tfidf"(BM25 idf + tf 饱和的稀疏向量余弦)。
+        niche_weights: c1、c2、c3 的相对权重，按权重总和归一化。
+        niche_summary_scope: c3 使用总结段("summary")或整条 CoT("full")。
         sif_path: sif_words.npz(method="sif" 时必须)。
         encoder: 句子编码器(c2); 缺省懒加载 BgeSentenceEncoder。
             测试/探针可注入 stub(只需提供 ``encode(texts)->ndarray``)。
@@ -263,12 +264,29 @@ class NicheDiversityScorer(NicheTextAnalyzer):
         bm25_k1: float = 1.2,
         bm25_b: float = 0.0,
         sentence_cache_size: int = 100_000,
+        niche_weights=(1.0, 1.0, 1.0),
+        niche_summary_scope: str = "summary",
     ):
         self.summary_method = str(summary_method)
         if self.summary_method not in ("sif", "tfidf"):
             raise ValueError(
                 f"未知 niche_summary_method: {summary_method!r}(sif | tfidf)"
             )
+        if niche_summary_scope not in ("summary", "full"):
+            raise ValueError(f"未知 niche_summary_scope: {niche_summary_scope!r}(summary | full)")
+        self.niche_summary_scope = niche_summary_scope
+
+        weight_error = "niche_weights 需要三个非负有限数值，且总和为有限正数。"
+        try:
+            weights = np.asarray(niche_weights, dtype=np.float64)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(weight_error) from exc
+        if weights.shape != (3,) or not np.isfinite(weights).all() or (weights < 0).any():
+            raise ValueError(weight_error)
+        self.niche_weights = tuple(weights.tolist())
+        self._weight_sum = sum(self.niche_weights)
+        if not math.isfinite(self._weight_sum) or self._weight_sum == 0:
+            raise ValueError(weight_error)
         self.sif_a = float(sif_a)
         self.bm25_k1 = float(bm25_k1)
         self.bm25_b = float(bm25_b)
@@ -385,7 +403,7 @@ class NicheDiversityScorer(NicheTextAnalyzer):
         return None if norm == 0.0 else vec / norm
 
     def _summary_vector(self, text: str):
-        """总结段 -> 向量(tfidf: dict; sif: ndarray), 带缓存。"""
+        """第 3 项的文本 -> 向量(tfidf: dict; sif: ndarray), 带缓存。"""
         if text in self._summary_cache:
             return self._summary_cache[text]
         tokens = tokenize_content(text, self.stopwords)
@@ -458,8 +476,12 @@ class NicheDiversityScorer(NicheTextAnalyzer):
             mentioned = self.resolve_items(cot) & niche_hist
             c1 = len(mentioned) / len(niche_hist) if niche_hist else 0.0
             niche_sents, pop_sents = self.classify_sentences(cot)
-            summary = self.extract_summary(cot)
-            ref_summaries = [self.extract_summary(r) for r in it.get("refs") or []]
+            refs = it.get("refs") or []
+            if self.niche_summary_scope == "full":
+                summary, ref_summaries = cot, refs
+            else:
+                summary = self.extract_summary(cot)
+                ref_summaries = [self.extract_summary(r) for r in refs]
             parsed.append(
                 {
                     "c1": c1,
@@ -487,6 +509,7 @@ class NicheDiversityScorer(NicheTextAnalyzer):
         results = []
         c1s, c2s, c3s = [], [], []
         d1s, d2s, d3s = [], [], []
+        w1, w2, w3 = self.niche_weights
         for p in parsed:
             # ---- c2: 1 - mean cosine(niche 句 x popular 句) ----
             if p["niche_sents"] and p["pop_sents"]:
@@ -498,9 +521,9 @@ class NicheDiversityScorer(NicheTextAnalyzer):
             else:
                 c2, defined2 = 0.0, False
 
-            # ---- c3: 1 - mean cosine(自己总结段, 各邻居总结段) ----
+            # ---- c3: 1 - mean cosine(自己与邻居的总结段或整条 CoT) ----
             own = summ_vecs.get(p["summary"]) if p["summary"] else None
-            ref_vecs = [summ_vecs[s] for s in p["ref_summaries"]]
+            ref_vecs = [summ_vecs.get(s) for s in p["ref_summaries"]]
             ref_vecs = [v for v in ref_vecs if v is not None]
             if own is not None and ref_vecs:
                 if isinstance(own, dict):
@@ -512,7 +535,7 @@ class NicheDiversityScorer(NicheTextAnalyzer):
             else:
                 c3, defined3 = 0.0, False
 
-            d = (p["c1"] + c2 + c3) / 3.0
+            d = (w1 * p["c1"] + w2 * c2 + w3 * c3) / self._weight_sum
             results.append(
                 (
                     float(d),
