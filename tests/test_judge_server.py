@@ -59,6 +59,7 @@ def test_local_judge_uses_single_gpu_and_cleans_up(
         assert command[command.index("--max-model-len") + 1] == context
         assert command[command.index("--max-num-seqs") + 1] == str(slots)
         assert command[command.index("--max-num-batched-tokens") + 1] == batched_tokens
+        assert "--disable-uvicorn-access-log" in command
         assert env["CUDA_VISIBLE_DEVICES"] == "0" and env["VLLM_USE_V1"] == "0"
         assert start_new_session
         return server

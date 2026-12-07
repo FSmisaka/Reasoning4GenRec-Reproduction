@@ -260,6 +260,13 @@ make tmux TARGET=install-rl-env USE_MEGATRON=0 USE_SGLANG=0   # 跳过用不到�
 git -C "${VERL_HOME:-../SIDReasoner}" apply "$PWD/scripts/sidreasoner/verl_reward_trainer_step.patch"
 ```
 
+如果 Rollout-Beam 在拼接提示词和推理 token 时遇到 `list` 与 `tuple` 的类型错误，
+从本仓库根目录给训练使用的 verl fork 应用兼容补丁。
+
+```bash
+git -C "${VERL_HOME:-../SIDReasoner}" apply "$PWD/scripts/sidreasoner/verl_rollout_token_ids.patch"
+```
+
 如果通过 `config/sidreasoner.py` 改过 `rl.verl_home`，请使用该路径。
 例如从 `global_step_900` 续跑时，第一条新训练 reward 记录的 `step` 是 `901`。
 

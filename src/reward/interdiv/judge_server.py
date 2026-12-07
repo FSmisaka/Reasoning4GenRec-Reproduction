@@ -156,6 +156,7 @@ def local_judge(*, profile, model_name, concurrency=None, model_path=None):
         "--enable-prefix-caching", "--enable-chunked-prefill",
         "--max-num-batched-tokens", str(batched_tokens),
         "--disable-log-requests",
+        "--disable-uvicorn-access-log",
     ]
     env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": gpu, "VLLM_USE_V1": "0"}
     print(f"[judge:{profile}] GPU {gpu}, free {free_gib:.2f}/{total_gib:g} GiB, "
