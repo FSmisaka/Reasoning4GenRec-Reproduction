@@ -29,6 +29,7 @@ from typing import Any, Dict
 CONFIG: Dict[str, Any] = {
     "data": {
         "root": "data/raw/Amazon",
+        "teacher": "official",
         "categories": {
             "games": "Video_Games",
             "office": "Office_Products",

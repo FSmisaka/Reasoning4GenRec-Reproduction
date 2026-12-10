@@ -199,6 +199,31 @@ done
 可以用 `make games-sidreasoner-reward-curves ARGS="--components --metrics logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_hash_interdiv_metrics.jsonl --out results/sidreasoner/Games/figures/hash_rewards.png"` 绘图。
 配置了 `rl.artifacts` 时，合并和 think sweep 可直接使用配置中的路径。
 
+## Stage 1/2 教师语料（gpt-6-luna）
+
+论文使用 GPT-4o-mini。生成脚本从官方的
+[`cases of data and prompts.md`](https://github.com/HappyPointer/SIDReasoner/blob/2575927501d3412100c02cd8921867ec1f60a4d4/cases%20of%20data%20and%20prompts.md#part-2--prompts-for-corpus-enrichment)
+读取四段生成提示词。默认读取相邻 `../SIDReasoner` 仓库中的文件，也可用 `--prompts-file` 指定本地路径。
+
+```bash
+.venv/bin/pip install openai
+export SIDREASONER_TEACHER_API_KEY='你的网关密钥'
+.venv/bin/python -m src.data.sidreasoner_teacher --dataset games
+make games-sidreasoner-sft SIDREASONER_TEACHER=gpt-6-luna
+make games-sidreasoner-activation SIDREASONER_TEACHER=gpt-6-luna
+```
+
+生成器默认使用 `https://svip.xty.app/v1`，可通过 `SIDREASONER_TEACHER_BASE_URL` 覆盖。
+支持 `games`、`office`、`industrial`。可用 `--limit 2` 生成独立的预览文件，
+用 `--corpus items` 或 `--corpus sequences` 单独生成其中一类，或用 `--workers` 调整并发数。
+中断后重跑同一命令会复用已缓存的回复。
+
+生成文件位于 `data/raw/Amazon/index/`，与官方语料并列，文件名包含 `.gpt-6-luna.<SID 映射指纹>`。
+Stage 1 读取物品增强 JSON 和用户叙事 CSV，Stage 2 读取同一 CSV 的 `reasoning_path`。
+训练默认选择 `official`，也可在 `config/sidreasoner.py` 中设置 `data.teacher`。
+Luna 的默认训练目录带 `_gpt-6-luna` 后缀，Stage 2 默认接对应的 Stage 1 checkpoint。
+只替换 Stage 2 语料时，可用 `training.activation.base_model` 指定已有的 Stage 1 checkpoint。
+
 ## SFT 变体: GEM 损失(Stage 1/2, 可选)
 
 Stage 1/2 的 CE 损失换成 [GEM](https://arxiv.org/abs/2408.16673) 熵正则逆 KL

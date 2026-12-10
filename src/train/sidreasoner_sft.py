@@ -24,6 +24,12 @@ from src.data.sidreasoner_data import (
     SidTextInterleaveDataset_v2,
     TitleHistory2SidSFTDataset,
 )
+from src.data.sidreasoner_teacher import (
+    LUNA,
+    require_teacher_files,
+    selected_teacher,
+    teacher_data_paths,
+)
 from src.models.sidreasoner import (
     category_phrase,
     load_sidreasoner_tokenizer,
@@ -39,6 +45,7 @@ def main(cfg=None, loss="ce"):
     train_cfg = cfg["training"]["sft"]
     category = resolve_category(data_cfg)
     phrase = category_phrase(category)
+    teacher = selected_teacher(data_cfg)
 
     root = data_cfg["root"]
     fname = f"{category}_5_2016-10-2018-11.csv"
@@ -47,16 +54,12 @@ def main(cfg=None, loss="ce"):
         "eval_file": os.path.join(root, "valid", fname),
         "index_file": os.path.join(root, "index", f"{category}.index.json"),
         "item_meta": os.path.join(root, "index", f"{category}.item.json"),
-        "enhanced": os.path.join(
-            root, "index", f"{category}.item_enhanced_v2.json"
-        ),
-        "narrative": os.path.join(
-            root, "index", f"{category}.integrated_narrative.csv"
-        ),
         "general_reasoning": os.path.join(
             root, "general", "sampled_data.arrow"
         ),
     }
+    enhanced, narrative = teacher_data_paths(paths["index_file"], teacher)
+    require_teacher_files(teacher, enhanced, narrative)
 
     # 先加载并扩展 SID token, 数据集与模型共用同一 tokenizer,
     # 保证 <a_N>/<b_N>/<c_N> 均为单个新词表条目
@@ -98,11 +101,11 @@ def main(cfg=None, loss="ce"):
             mask_assistant=mask_assistant,
         ),
         SidTextInterleaveDataset_v2(
-            json_file=paths["enhanced"], tokenizer=tokenizer,
+            json_file=enhanced, tokenizer=tokenizer,
             max_len=max_len, sample=sample, seed=seed,
         ),
         SidTextInterleaveSequenceDataset(
-            csv_file=paths["narrative"], tokenizer=tokenizer,
+            csv_file=narrative, tokenizer=tokenizer,
             max_len=max_len, sample=sample, seed=seed,
         ),
         GeneralSFTReasonDataset(
@@ -140,6 +143,8 @@ def main(cfg=None, loss="ce"):
     suffix = sid_suffix(data_cfg)
     if suffix:
         print(f"[sft] 当前 SID 集: own, 输出目录自动加后缀 {suffix}")
+    if teacher == LUNA:
+        suffix += f"_{teacher}"
     out_dir = train_cfg["out"] or os.path.join(
         "runs", "sidreasoner",
         f"{category}_stage1_sft{suffix}" + ("_gem" if loss == "gem" else ""),

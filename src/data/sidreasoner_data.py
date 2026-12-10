@@ -1228,18 +1228,11 @@ class SidTextInterleaveDataset_v2(Dataset):
         sample=-1,
         seed=0,
     ):
-        self.json_data = json.load(open(json_file, 'r'))
-        random.seed(seed)
-
+        with open(json_file, encoding="utf-8") as handle:
+            items = json.load(handle)
+        self.data = [item["llm_stage2"] for item in items.values() if "llm_stage2" in item]
         if sample > 0:
-            self.json_data = self.json_data.sample(sample, random_state=seed)
-
-        self.data = {}
-        real_id = 0
-        for item_idx, item_meta in self.json_data.items():
-            if "llm_stage2" in item_meta:
-                self.data[real_id] = item_meta['llm_stage2']
-                real_id += 1
+            self.data = random.Random(seed).sample(self.data, sample)
     
         self.tokenizer = tokenizer
         self.max_len = max_len

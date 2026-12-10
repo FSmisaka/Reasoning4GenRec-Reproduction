@@ -21,6 +21,12 @@ from src.data.sidreasoner_data import (
     SidItemFeatDataset,
     SidSFTDataset,
 )
+from src.data.sidreasoner_teacher import (
+    LUNA,
+    require_teacher_files,
+    selected_teacher,
+    teacher_data_paths,
+)
 from src.models.sidreasoner import (
     category_phrase,
     load_sidreasoner_tokenizer,
@@ -35,6 +41,7 @@ def main(cfg=None, loss="ce"):
     train_cfg = cfg["training"]["activation"]
     category = resolve_category(data_cfg)
     phrase = category_phrase(category)
+    teacher = selected_teacher(data_cfg)
 
     root = data_cfg["root"]
     fname = f"{category}_5_2016-10-2018-11.csv"
@@ -42,10 +49,9 @@ def main(cfg=None, loss="ce"):
         "eval_file": os.path.join(root, "valid", fname),
         "index_file": os.path.join(root, "index", f"{category}.index.json"),
         "item_meta": os.path.join(root, "index", f"{category}.item.json"),
-        "narrative": os.path.join(
-            root, "index", f"{category}.integrated_narrative.csv"
-        ),
     }
+    _, narrative = teacher_data_paths(paths["index_file"], teacher)
+    require_teacher_files(teacher, narrative)
     # 与 Stage 1 相同的 SID 集后缀规则, 保证 base_model 与输出目录一致。
     # GEM 变体(loss="gem", 见 src/train/sidreasoner_activation_gem.py)默认
     # 接 GEM Stage 1 的 final_checkpoint; 若显式配置过 training.sft.out,
@@ -55,6 +61,8 @@ def main(cfg=None, loss="ce"):
     suffix = sid_suffix(data_cfg)
     if suffix:
         print(f"[activation] 当前 SID 集: own, 路径自动加后缀 {suffix}")
+    if teacher == LUNA:
+        suffix += f"_{teacher}"
     stage1_out = cfg["training"]["sft"]["out"] or os.path.join(
         "runs", "sidreasoner",
         f"{category}_stage1_sft{suffix}" + ("_gem" if loss == "gem" else ""),
@@ -74,7 +82,7 @@ def main(cfg=None, loss="ce"):
     sample = train_cfg.get("sample", -1)
 
     train_data = ReasoningActivationDataset(
-        reasoning_train_file=paths["narrative"],
+        reasoning_train_file=narrative,
         item_file=paths["item_meta"],
         index_file=paths["index_file"],
         tokenizer=tokenizer,
