@@ -66,6 +66,17 @@ DATASET=games .venv/bin/python -m src.train.lc_rec --annotations runs/lc_rec/Vid
 
 多卡全量训练可先安装 `deepspeed`，再用 `DATASET=games .venv/bin/torchrun --nproc-per-node=8 -m src.train.lc_rec --deepspeed`。最佳模型和测试指标写入 `runs/lc_rec/<Category>/` 下的 `model/` 和 `metrics.json`。
 
+## ReaRec
+
+沿用本项目的 Amazon 切分，使用 SASRec 骨干和普通 item ID，无需构建 SID。超参数见 [`config/rearec.py`](config/rearec.py)。默认运行 PRL，可将 `prl` 改为 `erl`。ERL 训练采用论文的逐步交叉熵和 KL 正则。
+
+```bash
+DATASET=games .venv/bin/python -m src.train.rearec --method prl
+DATASET=games .venv/bin/python -m src.eval.rearec --method prl
+```
+
+最佳 checkpoint 和测试指标写入 `runs/rearec/<Category>/<method>/`。
+
 ## GainReason
 
 GainReason 沿用本仓库 `games`、`office`、`industrial` 的 Amazon
