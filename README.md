@@ -34,6 +34,19 @@ make smoke                 # 冒烟测试
 
 office / industrial 把 `games` 换掉即可。
 
+## RPG
+
+沿用本项目的数据切分。超参数见 [`config/rpg.py`](config/rpg.py)，SID 使用[官方 OPQ 流程](https://github.com/facebookresearch/RPG_KDD2025)。默认文本编码读取 `OPENAI_API_KEY`。
+
+```bash
+.venv/bin/pip install faiss-cpu==1.12.0 scikit-learn==1.7.1 openai tiktoken
+DATASET=games .venv/bin/python -m src.data.rpg_sid
+DATASET=games .venv/bin/python -m src.train.rpg
+DATASET=games .venv/bin/python -m src.eval.rpg
+```
+
+SID、最佳 checkpoint 和测试指标写入 `runs/rpg/<Category>/`。
+
 ## GainReason
 
 GainReason 沿用本仓库 `games`、`office`、`industrial` 的 Amazon
