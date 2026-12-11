@@ -47,6 +47,25 @@ DATASET=games .venv/bin/python -m src.eval.rpg
 
 SID、最佳 checkpoint 和测试指标写入 `runs/rpg/<Category>/`。
 
+## LC-Rec
+
+复用当前 Amazon 切分和三层 RQ-VAE SID。评测时，共用 SID 的物品按 item ID 升序排列。超参数见 [`config/lc_rec.py`](config/lc_rec.py)。
+
+```bash
+.venv/bin/pip install sentencepiece
+DATASET=games .venv/bin/python -m src.train.lc_rec
+DATASET=games .venv/bin/python -m src.eval.lc_rec
+```
+
+可选预处理根据训练集的物品元数据生成意图和偏好，用于增加 itemsearch 和 preferenceobtain 两项任务。
+
+```bash
+DATASET=games .venv/bin/python -m src.data.lc_rec_preprocess
+DATASET=games .venv/bin/python -m src.train.lc_rec --annotations runs/lc_rec/Video_Games/annotations.jsonl
+```
+
+多卡全量训练可先安装 `deepspeed`，再用 `DATASET=games .venv/bin/torchrun --nproc-per-node=8 -m src.train.lc_rec --deepspeed`。最佳模型和测试指标写入 `runs/lc_rec/<Category>/` 下的 `model/` 和 `metrics.json`。
+
 ## GainReason
 
 GainReason 沿用本仓库 `games`、`office`、`industrial` 的 Amazon

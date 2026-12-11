@@ -1,0 +1,20 @@
+from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
+
+
+def load_model_and_tokenizer(settings, sid_index):
+    tokenizer = AutoTokenizer.from_pretrained(
+        settings["name"], model_max_length=settings["max_length"], padding_side="right"
+    )
+    tokenizer.pad_token = tokenizer.pad_token or tokenizer.eos_token
+    tokens = sorted({token for sid in sid_index.values() for token in sid})
+    tokenizer.add_tokens(tokens)
+    model = AutoModelForCausalLM.from_pretrained(settings["name"])
+    model.resize_token_embeddings(len(tokenizer), mean_resizing=False)
+    model.config.pad_token_id = tokenizer.pad_token_id
+    model.config.use_cache = False
+    model.generation_config = GenerationConfig(
+        bos_token_id=tokenizer.bos_token_id,
+        eos_token_id=tokenizer.eos_token_id,
+        pad_token_id=tokenizer.pad_token_id,
+    )
+    return model, tokenizer
