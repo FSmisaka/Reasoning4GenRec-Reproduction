@@ -205,18 +205,34 @@ done
 [`cases of data and prompts.md`](https://github.com/HappyPointer/SIDReasoner/blob/2575927501d3412100c02cd8921867ec1f60a4d4/cases%20of%20data%20and%20prompts.md#part-2--prompts-for-corpus-enrichment)
 读取四段生成提示词。默认读取相邻 `../SIDReasoner` 仓库中的文件，也可用 `--prompts-file` 指定本地路径。
 
+先将网关签发的模型 API Key 导出为 `SIDREASONER_TEACHER_API_KEY`。默认网关是
+`https://svip.xty.app/v1`。如果密钥来自其他网关，把 `SIDREASONER_TEACHER_BASE_URL` 设为签发站点的 API 地址。
+
 ```bash
 .venv/bin/pip install openai
-export SIDREASONER_TEACHER_API_KEY='你的网关密钥'
+.venv/bin/python -m src.data.sidreasoner_teacher --check-api
 .venv/bin/python -m src.data.sidreasoner_teacher --dataset games
 make games-sidreasoner-sft SIDREASONER_TEACHER=gpt-6-luna
 make games-sidreasoner-activation SIDREASONER_TEACHER=gpt-6-luna
 ```
 
-生成器默认使用 `https://svip.xty.app/v1`，可通过 `SIDREASONER_TEACHER_BASE_URL` 覆盖。
+`--check-api` 只发送一次简短的 `gpt-6-luna` 请求。若仍返回 401，请在该网关确认密钥已启用、未过期且有可用额度。
 支持 `games`、`office`、`industrial`。可用 `--limit 2` 生成独立的预览文件，
 用 `--corpus items` 或 `--corpus sequences` 单独生成其中一类，或用 `--workers` 调整并发数。
 中断后重跑同一命令会复用已缓存的回复。
+
+每个通过校验的回复都会写入 `index/.<Category>.gpt-6-luna.sqlite3`。
+请保留缓存，并使用原来的网关地址、提示词和输入数据续跑。个别样本重试后仍无法通过校验时，
+生成器会报告其行号和阶段，继续处理其他样本。该语料全部完成后才会写出正式文件。
+
+```bash
+.venv/bin/python -m src.data.sidreasoner_teacher --dataset games --status
+.venv/bin/python -m src.data.sidreasoner_teacher --dataset games --list-pending > games-pending.csv
+set -o pipefail
+.venv/bin/python -m src.data.sidreasoner_teacher --dataset games 2>&1 | tee -a games-teacher.log
+```
+
+两个查询命令无需 API Key。待补清单中的 `row` 从 1 开始，`missing_step` 表示该行的第一个未完成阶段。
 
 生成文件位于 `data/raw/Amazon/index/`，与官方语料并列，文件名包含 `.gpt-6-luna.<SID 映射指纹>`。
 Stage 1 读取物品增强 JSON 和用户叙事 CSV，Stage 2 读取同一 CSV 的 `reasoning_path`。
