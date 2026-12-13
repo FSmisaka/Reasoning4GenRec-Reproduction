@@ -9,9 +9,9 @@ CONFIG = {
         "output_root": "runs/rpg",
     },
     "sid": {
-        "encoder": "text-embedding-3-large",
+        "encoder": "sentence-transformers/sentence-t5-base",
         "embedding_batch_size": 512,
-        "pca_dim": 512,
+        "pca_dim": 128,
         "num_codebooks": 32,
         "codebook_size": 256,
         "faiss_threads": 32,

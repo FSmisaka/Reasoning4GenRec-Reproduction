@@ -36,7 +36,7 @@ office / industrial 把 `games` 换掉即可。
 
 ## RPG
 
-沿用本项目的数据切分。超参数见 [`config/rpg.py`](config/rpg.py)，SID 使用[官方 OPQ 流程](https://github.com/facebookresearch/RPG_KDD2025)。默认文本编码读取 `OPENAI_API_KEY`。
+沿用本项目的数据切分。超参数见 [`config/rpg.py`](config/rpg.py)，SID 使用[官方 OPQ 流程](https://github.com/facebookresearch/RPG_KDD2025)。使用 `text-embedding-3-large` 时设置 `OPENAI_API_KEY`。
 
 ```bash
 .venv/bin/pip install faiss-cpu==1.12.0 scikit-learn==1.7.1 openai tiktoken
@@ -46,6 +46,8 @@ DATASET=games .venv/bin/python -m src.eval.rpg
 ```
 
 SID、最佳 checkpoint 和测试指标写入 `runs/rpg/<Category>/`。
+
+离线使用 Sentence-T5 时，安装 `sentence-transformers==5.1.0`，将 `sid.encoder` 指向完整的模型目录，并设置 `sid.pca_dim = 128`。
 
 ## LC-Rec
 
@@ -58,9 +60,10 @@ DATASET=games .venv/bin/python -m src.eval.lc_rec
 ```
 
 可选预处理根据训练集的物品元数据生成意图和偏好，用于增加 itemsearch 和 preferenceobtain 两项任务。
+默认从 `../Qwen3-8B` 加载教师模型。离线训练时，可将 `model.name` 指向已下载的 LLaMA 权重目录。
 
 ```bash
-DATASET=games .venv/bin/python -m src.data.lc_rec_preprocess
+HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.data.lc_rec_preprocess
 DATASET=games .venv/bin/python -m src.train.lc_rec --annotations runs/lc_rec/Video_Games/annotations.jsonl
 ```
 

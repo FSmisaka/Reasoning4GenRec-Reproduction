@@ -43,11 +43,18 @@ def metadata_sentence(item_id, item):
 
 
 def encode_sentences(texts, model_name, batch_size):
-    if model_name.startswith("sentence-transformers/"):
+    model_path = Path(model_name).expanduser()
+    is_local = model_path.is_absolute() or model_name.startswith(("./", "../")) or model_path.is_dir()
+    if is_local or model_name.startswith("sentence-transformers/"):
+        if is_local and not (model_path / "modules.json").is_file():
+            raise FileNotFoundError(f"Missing Sentence-Transformers modules.json in {model_path}")
         from sentence_transformers import SentenceTransformer
         from src.train.common import pick_device
 
-        model = SentenceTransformer(model_name, device=pick_device())
+        model = SentenceTransformer(
+            str(model_path) if is_local else model_name,
+            device=pick_device(), local_files_only=is_local,
+        )
         return model.encode(texts, batch_size=batch_size, show_progress_bar=True)
 
     import tiktoken
