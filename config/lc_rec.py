@@ -42,7 +42,7 @@ CONFIG = {
         "gradient_clipping": "auto",
     },
     "teacher": {
-        "name": "Qwen/Qwen2.5-7B-Instruct",
+        "name": "../Qwen3-8B",
         "batch_size": 8,
         "max_new_tokens": 96,
     },

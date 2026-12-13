@@ -40,7 +40,7 @@ def generate_labels(model, tokenizer, rows, options):
     ]
     inputs = tokenizer.apply_chat_template(
         conversations, add_generation_prompt=True, return_dict=True,
-        tokenize=True, padding=True, return_tensors="pt",
+        tokenize=True, padding=True, return_tensors="pt", enable_thinking=False,
     ).to(model.device)
     tokens = model.generate(
         **inputs, do_sample=False, max_new_tokens=options["max_new_tokens"],
