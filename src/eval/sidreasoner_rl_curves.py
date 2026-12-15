@@ -65,6 +65,13 @@ SUPPORTED_METRICS = ("NDCG@5", "NDCG@10", "HR@5", "HR@10")
 # _temp 系列(采样评测)的 step_N_summary.json 含 95% 置信区间,
 # 以浅色高透明带绘制; 颜色与对应贪心变体同色、点线区分。
 DEFAULT_SERIES = [
+    {"label": "Rollout-Beam",
+     "subdir": "think_rolloutbeam", "color": C_BLUE, "ls": "-", "marker": "o"},
+    {"label": "llmjudge",
+     "subdir": "think_rolloutbeam_llmjudge_batch_minmax_Qwen8B", "color": C_RED, "ls": ":", "marker": "s"},
+]
+'''
+DEFAULT_SERIES = [
     {"label": "Rollout-Beam (OneRec-Think)",
      "subdir": "think_rolloutbeam", "color": C_BLUE, "ls": "-", "marker": "o"},
     {"label": "Rollout-Beam x R_div (OneReason)",
@@ -82,6 +89,7 @@ DEFAULT_SERIES = [
     {"label": "Rollout-Beam + Hash",
      "subdir": "think_rolloutbeam_hash", "color": C_GOLD, "ls": "-.", "marker": "P"},
 ]
+'''
 
 # SIDReasoner 官方论文(arXiv:2603.23183, Table 2)思考模式的最终结果,
 # 以水平参考线画在图中。每数据集 4 项: HR@5 / NDCG@5 / HR@10 / NDCG@10

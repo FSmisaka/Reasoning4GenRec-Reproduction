@@ -18,7 +18,8 @@ def main(cfg=None):
     train_cfg, eval_cfg = cfg["training"], cfg["evaluation"]
     category = resolve_category(data_cfg)
     out_dir = output_dir(data_cfg, category)
-    with (out_dir / "sid.json").open(encoding="utf-8") as handle:
+    sid_path = Path(data_cfg.get("sid_path", out_dir / "sid.json"))
+    with sid_path.open(encoding="utf-8") as handle:
         sid = json.load(handle)
     for key in ("encoder", "pca_dim", "num_codebooks", "codebook_size"):
         if sid["config"][key] != sid_cfg[key]:
@@ -40,6 +41,7 @@ def main(cfg=None):
     )
 
     run = run_config(cfg, category)
+    out_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = out_dir / "best.pt"
     best_score, best_epoch = -1.0, 0
     metric = f"NDCG@{max(eval_cfg['k_list'])}"

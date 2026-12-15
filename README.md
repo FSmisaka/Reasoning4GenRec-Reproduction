@@ -34,6 +34,17 @@ make smoke                 # 冒烟测试
 
 office / industrial 把 `games` 换掉即可。
 
+## 5 seed 批量实验
+
+每条命令依次用 seed 42–46 独立训练，每次按相同协议测试一次。`runs/multi_seed/<模型>/<Category>/` 下按批次保存结果，`summary.json` 汇总各 seed 的指标及均值 ± 样本标准差。
+
+```bash
+DATASET=games .venv/bin/python -m src.train.multi_seed tiger
+DATASET=games .venv/bin/python -m src.train.multi_seed rpg       # 先按下节构建一次 SID，固定测试 seed
+DATASET=games .venv/bin/python -m src.train.multi_seed lc_rec    # 多卡可加 --nproc-per-node 8 --deepspeed
+DATASET=games .venv/bin/python -m src.train.multi_seed rearec --method prl  # 或 erl
+```
+
 ## RPG
 
 沿用本项目的数据切分。超参数见 [`config/rpg.py`](config/rpg.py)，SID 使用[官方 OPQ 流程](https://github.com/facebookresearch/RPG_KDD2025)。使用 `text-embedding-3-large` 时设置 `OPENAI_API_KEY`。

@@ -78,7 +78,7 @@ def main(argv=None):
     rows = read_split(data_cfg["root"], category, "test")
     loader = build_loader(rows, saved["item_ids"], cfg["model"]["n_positions"], eval_cfg["batch_size"])
     graph = build_graph(model, eval_cfg["n_edges"], eval_cfg["chunk_size"])
-    set_seed(cfg["training"]["seed"])
+    set_seed(eval_cfg.get("seed", cfg["training"]["seed"]))
     metrics = evaluate(model, loader, eval_cfg, device, graph)
     print(f"RPG test {category}: {metrics}")
     save_run(checkpoint.parent, cfg, saved["best_valid"], metrics, paper_ref=None)

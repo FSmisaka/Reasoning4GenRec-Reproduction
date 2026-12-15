@@ -63,6 +63,15 @@ KEY_ALIASES = {
 # 每条曲线用 metrics 指定 JSONL 的仓库相对路径，用 key 指定要绘制的字段。
 # 也可在调用 plot_reward_curves(series=...) 时整体替换。
 DEFAULT_SERIES = [
+    {"label": "Correctness",
+     "metrics": "logs/Video_Games/rolloutbeam_llmjudge_batch_minmax_Qwen8B/interdiv_metrics.jsonl",
+     "key": "critic/correctness_rewards/mean", "color": C_BLUE, "ls": "-", "marker": None},
+    {"label": "LLM Judge Diversity",
+     "metrics": "logs/Video_Games/rolloutbeam_llmjudge_batch_minmax_Qwen8B/interdiv_metrics.jsonl",
+     "key": "critic/diversity_rewards/mean", "color": C_RED, "ls": "-", "marker": None},
+]
+'''
+DEFAULT_SERIES = [
     {"label": "niche1",
      "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "niche/c1_mean", "color": C_RED, "ls": "-", "marker": None},
@@ -73,6 +82,7 @@ DEFAULT_SERIES = [
      "metrics": "logs/Video_Games_stage3_rl_Qwen3-1.7B_rolloutbeam_niche_interdiv_metrics.jsonl",
      "key": "niche/c3_mean", "color": C_GRAY, "ls": "-", "marker": None},
 ]
+'''
 
 REWARD_COMPONENT_SERIES = [
     {"label": "Correctness", "key": "critic/correctness_rewards/mean", "color": C_BLUE},

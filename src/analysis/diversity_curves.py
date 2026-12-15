@@ -24,15 +24,11 @@ DEFAULT_SERIES = (
     {"subdir": "think_rolloutbeam", "key": ("text", "duplication", "cosine", "mean"),
      "label": "Cosine", "color": C_BLUE, "ls": "-", "marker": "o"},
     {"subdir": "think_rolloutbeam", "key": ("text", "duplication", "jaccard3", "mean"),
-     "label": "3-gram Jaccard", "color": C_RED, "ls": "--", "marker": "s"},
-    {"subdir": "think_rolloutbeam_ngram", "key": ("text", "duplication", "cosine", "mean"),
-     "label": "Cosine", "color": C_BLUE, "ls": ":", "marker": "^"},
-    {"subdir": "think_rolloutbeam_ngram", "key": ("text", "duplication", "jaccard3", "mean"),
-     "label": "3-gram Jaccard", "color": C_RED, "ls": "-.", "marker": "D"},
-    {"subdir": "think_rolloutbeam_hash", "key": ("text", "duplication", "cosine", "mean"),
-     "label": "Cosine", "color": C_BLUE, "ls": "--", "marker": "P"},
-    {"subdir": "think_rolloutbeam_hash", "key": ("text", "duplication", "jaccard3", "mean"),
-     "label": "3-gram Jaccard", "color": C_RED, "ls": ":", "marker": "X"},
+     "label": "3-gram Jaccard", "color": C_RED, "ls": "-", "marker": "s"},
+    {"subdir": "think_rolloutbeam_unigram_batch_minmax_gamma1004", "key": ("text", "duplication", "cosine", "mean"),
+     "label": "Cosine", "color": C_BLUE, "ls": ":", "marker": "o"},
+    {"subdir": "think_rolloutbeam_unigram_batch_minmax_gamma1004", "key": ("text", "duplication", "jaccard3", "mean"),
+     "label": "3-gram Jaccard", "color": C_RED, "ls": ":", "marker": "s"},
 )
 
 STEP_FILE = re.compile(r"step_(\d+)(?:_own)?\.json")
