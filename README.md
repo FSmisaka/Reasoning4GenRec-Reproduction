@@ -64,21 +64,36 @@ SID、最佳 checkpoint 和测试指标写入 `runs/rpg/<Category>/`。
 
 复用当前 Amazon 切分和三层 RQ-VAE SID。评测时，共用 SID 的物品按 item ID 升序排列。超参数见 [`config/lc_rec.py`](config/lc_rec.py)。
 
+在能访问 Hugging Face 的机器上，从仓库根目录下载 LLaMA-7B（约 13.5 GB）。若服务器能访问 [HF-Mirror](https://hf-mirror.com/)，也可在下载命令前加 `HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_XET=1` 直接下载。
+
 ```bash
-.venv/bin/pip install sentencepiece
-DATASET=games .venv/bin/python -m src.train.lc_rec
-DATASET=games .venv/bin/python -m src.eval.lc_rec
+.venv/bin/python -c \
+  'from huggingface_hub import snapshot_download; snapshot_download("huggyllama/llama-7b", local_dir="../llama-7b", ignore_patterns="pytorch_model*", token=False)'
+```
+
+若在其他机器下载，将模型同步到训练服务器的仓库同级目录（替换 SSH 地址和路径）。
+
+```bash
+rsync -avP --exclude='.cache/' ../llama-7b/ user@server:/path/to/llama-7b/
+```
+
+在训练服务器的仓库根目录运行。已安装 `sentencepiece` 时跳过第一条。
+
+```bash
+.venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple sentencepiece
+HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.train.lc_rec
+HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.eval.lc_rec
 ```
 
 可选预处理根据训练集的物品元数据生成意图和偏好，用于增加 itemsearch 和 preferenceobtain 两项任务。
-默认从 `../Qwen3-8B` 加载教师模型。离线训练时，可将 `model.name` 指向已下载的 LLaMA 权重目录。
+默认从 `../Qwen3-8B` 加载教师模型。
 
 ```bash
 HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.data.lc_rec_preprocess
-DATASET=games .venv/bin/python -m src.train.lc_rec --annotations runs/lc_rec/Video_Games/annotations.jsonl
+HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.train.lc_rec --annotations runs/lc_rec/Video_Games/annotations.jsonl
 ```
 
-多卡全量训练可先安装 `deepspeed`，再用 `DATASET=games .venv/bin/torchrun --nproc-per-node=8 -m src.train.lc_rec --deepspeed`。最佳模型和测试指标写入 `runs/lc_rec/<Category>/` 下的 `model/` 和 `metrics.json`。
+多卡全量训练可先安装 `deepspeed`，再用 `HF_HUB_OFFLINE=1 DATASET=games .venv/bin/torchrun --nproc-per-node=8 -m src.train.lc_rec --deepspeed`。最佳模型和测试指标写入 `runs/lc_rec/<Category>/` 下的 `model/` 和 `metrics.json`。
 
 ## ReaRec
 
