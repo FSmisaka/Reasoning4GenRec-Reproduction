@@ -56,7 +56,6 @@ class ReaRec(nn.Module):
                     module.weight.normal_(std=init_std)
                 if isinstance(module, nn.Linear):
                     module.bias.zero_()
-            self.item_embedding.weight[0].zero_()
 
     def _encode(self, x, mask, cache):
         x = self.input_dropout(self.input_norm(x))
@@ -113,16 +112,19 @@ class ReaRec(nn.Module):
         clean = states[:batch]
         steps = torch.arange(clean.size(1) - 1, -1, -1, device=clean.device)
         temperatures = temperature * temperature_decay ** steps
-        log_probs = (self._item_scores(clean) / temperatures[:, None]).log_softmax(dim=-1)
-        loss = self._next_item_loss(log_probs, targets)
-        if noise_std and clean.size(1) > 1:
+        logits = F.linear(clean, self.item_embedding.weight) / temperatures[:, None]
+        step_losses = F.cross_entropy(
+            logits.flatten(0, 1), targets.repeat_interleave(clean.size(1)), reduction="none",
+        ).view(batch, -1)
+        loss = step_losses[:, -1].mean()
+        if clean.size(1) == 1:
+            return loss
+        loss = loss + step_losses[:, :-1].mean()
+        if noise_std:
             noisy = states[batch:, 1:]
             similarity = noisy.transpose(0, 1) @ clean[:, 1:].permute(1, 2, 0)
             labels = torch.arange(batch, device=clean.device).expand_as(similarity[..., 0])
-            contrastive = F.cross_entropy(
-                similarity.transpose(1, 2) / temperature, labels, reduction="sum",
-            ) / batch
-            loss = loss + contrastive
+            loss = loss + F.cross_entropy(similarity.transpose(1, 2) / temperature, labels)
         return loss
 
     def full_scores(self, histories, method):
