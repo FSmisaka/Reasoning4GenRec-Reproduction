@@ -14,10 +14,11 @@ from src.train.common import pick_device, resolve_category
 def catalog_tokens(tokenizer, sid_index):
     catalog, allowed = defaultdict(list), defaultdict(set)
     for item in sorted(sid_index, key=int):
-        tokens = tuple(tokenizer.convert_tokens_to_ids(sid_index[item]))
+        tokens = tuple(tokenizer.encode("".join(sid_index[item]), add_special_tokens=False))
         catalog[tokens].append(int(item))
         for level, token in enumerate(tokens):
             allowed[tokens[:level]].add(token)
+        allowed[tokens].add(tokenizer.eos_token_id)
     return catalog, {prefix: sorted(tokens) for prefix, tokens in allowed.items()}
 
 
@@ -26,7 +27,8 @@ def ranked_items(model, tokenizer, prompts, catalog, allowed, num_beams):
     width = inputs.input_ids.shape[1]
     pad = tokenizer.pad_token_id
     beams = min(num_beams, len(catalog))
-    sid_length = len(next(iter(catalog)))
+    lengths = set(map(len, catalog))
+    eos = tokenizer.eos_token_id
 
     def allowed_tokens(_, sequence):
         return allowed.get(tuple(sequence[width:].tolist()), [pad])
@@ -34,7 +36,9 @@ def ranked_items(model, tokenizer, prompts, catalog, allowed, num_beams):
     outputs = model.generate(
         **inputs,
         generation_config=GenerationConfig(
-            max_new_tokens=sid_length,
+            max_new_tokens=max(lengths) + int(len(lengths) > 1),
+            eos_token_id=eos,
+            length_penalty=0.0,
             num_beams=beams,
             num_return_sequences=beams,
             pad_token_id=pad,
@@ -42,10 +46,10 @@ def ranked_items(model, tokenizer, prompts, catalog, allowed, num_beams):
         ),
         prefix_allowed_tokens_fn=allowed_tokens,
     )
-    codes = outputs[:, width:width + sid_length].tolist()
+    codes = [tuple(row[:row.index(eos)] if eos in row else row) for row in outputs[:, width:].tolist()]
     for start in range(0, len(codes), beams):
         yield [
-            item for code in dict.fromkeys(map(tuple, codes[start:start + beams]))
+            item for code in dict.fromkeys(codes[start:start + beams])
             for item in catalog.get(code, ())
         ]
 
@@ -56,7 +60,9 @@ def evaluate(model, tokenizer, rows, sid_index, data, options):
     examples = sequence_rows(rows, sids, data["max_history"])
     catalog, allowed = catalog_tokens(tokenizer, sid_index)
     batch_size = options["batch_size"]
-    prompt_limit = tokenizer.model_max_length - len(next(iter(catalog)))
+    lengths = sorted(set(map(len, catalog)))
+    print("SID token lengths:", lengths, flush=True)
+    prompt_limit = tokenizer.model_max_length - max(lengths) - 1
     results = []
     for prompt, _ in PROMPTS["seqrec"]:
         ranks = []
@@ -71,6 +77,7 @@ def evaluate(model, tokenizer, rows, sid_index, data, options):
     return {
         "test": {metric: sum(r[metric] for r in results) / len(results) for metric in results[0]},
         "per_prompt": results,
+        "sid_token_lengths": lengths,
     }
 
 
@@ -87,7 +94,10 @@ def main():
     model = AutoModelForCausalLM.from_pretrained(model_dir, torch_dtype=dtype).to(device).eval()
     rows = read_split(data, category, "test")
     results = evaluate(model, tokenizer, rows, sid_index, data, cfg["evaluation"])
-    (run_dir / "metrics.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    legacy = results["sid_token_lengths"] != [len(next(iter(sid_index.values())))]
+    path = run_dir / ("metrics_reencoded.json" if legacy else "metrics.json")
+    path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    print(path)
     print(results["test"])
 
 
