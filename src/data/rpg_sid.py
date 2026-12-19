@@ -149,6 +149,9 @@ def main():
     from src.train.common import resolve_category
 
     cfg = load_config("rpg")
+    if "index" in cfg["sid"]:
+        print("RQ-VAE uses an existing index. Run src.train.rpg directly.")
+        return
     build_sids(cfg, resolve_category(cfg["data"]))
 
 

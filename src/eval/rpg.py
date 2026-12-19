@@ -29,14 +29,20 @@ def build_graph(model, n_edges, chunk_size):
     return torch.cat(graph)
 
 
-def graph_rank(log_probs, item_tokens, adjacency, top_k, num_beams, propagation_steps):
+def top_indices(scores, k, stable):
+    if stable:
+        return scores.argsort(descending=True, stable=True)[..., :k]
+    return scores.topk(min(k, scores.size(-1))).indices
+
+
+def graph_rank(log_probs, item_tokens, adjacency, top_k, num_beams, propagation_steps, stable=False):
     starts = torch.randint(1, len(item_tokens), (len(log_probs), num_beams), device=log_probs.device)
     predictions = []
     for scores, beam in zip(log_probs, starts):
         for _ in range(propagation_steps):
             candidates = adjacency[beam].unique()
             logits = scores[item_tokens[candidates] - 1].mean(dim=-1)
-            beam = candidates[logits.topk(min(num_beams, len(candidates))).indices]
+            beam = candidates[top_indices(logits, num_beams, stable)]
         predictions.append(beam[:top_k].tolist())
     return predictions
 
@@ -45,16 +51,17 @@ def graph_rank(log_probs, item_tokens, adjacency, top_k, num_beams, propagation_
 def evaluate(model, loader, cfg, device, adjacency=None):
     model.eval()
     top_k = min(max(cfg["k_list"]), len(model.item_tokens) - 1)
+    stable = cfg.get("stable_ties", False)
     ranks = []
     for histories, targets in loader:
         log_probs = model(histories.to(device)).log_softmax(dim=-1).flatten(1)
         if adjacency is None:
             scores = log_probs[:, model.item_tokens[1:] - 1].mean(dim=-1)
-            predictions = (scores.topk(top_k, dim=-1).indices + 1).tolist()
+            predictions = (top_indices(scores, top_k, stable) + 1).tolist()
         else:
             predictions = graph_rank(
                 log_probs, model.item_tokens, adjacency, top_k,
-                cfg["num_beams"], cfg["propagation_steps"],
+                cfg["num_beams"], cfg["propagation_steps"], stable,
             )
         ranks.extend(rank_of(target, items) for target, items in zip(targets.tolist(), predictions))
     return rank_metrics(ranks, cfg["k_list"])

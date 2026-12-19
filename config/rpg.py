@@ -1,3 +1,6 @@
+import os
+
+
 CONFIG = {
     "data": {
         "root": "data/raw/Amazon",
@@ -9,6 +12,7 @@ CONFIG = {
         "output_root": "runs/rpg",
     },
     "sid": {
+        "type": "opq",
         "encoder": "sentence-transformers/sentence-t5-base",
         "embedding_batch_size": 512,
         "pca_dim": 128,
@@ -49,3 +53,14 @@ CONFIG = {
         "chunk_size": 1024,
     },
 }
+
+source = os.environ.get("RPG_SID", "opq")
+if source != "opq":
+    index = {
+        "rqvae": CONFIG["data"]["root"] + "/index/{category}.index.json",
+        "rqvae_official": "data/raw_official_backup/{category}/{category}.index.json",
+        "rqvae_own": "runs/rqvae/{category}/index.own.json",
+    }[source]
+    CONFIG["data"]["output_root"] = f"runs/rpg_{source}"
+    CONFIG["sid"] = {"type": source, "index": index, "num_codebooks": 3, "codebook_size": 256}
+    CONFIG["evaluation"]["stable_ties"] = True

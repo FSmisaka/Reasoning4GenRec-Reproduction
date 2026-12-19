@@ -7,16 +7,20 @@ from transformers import get_cosine_schedule_with_warmup
 
 from config import load_config
 from src.data.rpg import build_loader, output_dir, read_split
+from src.data.sid import SidTable
 from src.eval.rpg import evaluate
 from src.models.rpg import RPG
 from src.train.common import pick_device, resolve_category, run_config, set_seed
 
 
-def main(cfg=None):
-    cfg = cfg or load_config("rpg")
-    data_cfg, sid_cfg, model_cfg = cfg["data"], cfg["sid"], cfg["model"]
-    train_cfg, eval_cfg = cfg["training"], cfg["evaluation"]
-    category = resolve_category(data_cfg)
+def load_codes(data_cfg, sid_cfg, category):
+    if "index" in sid_cfg:
+        path = sid_cfg["index"].format(category=category)
+        table = SidTable.from_index_json(path)
+        print(f"RPG SID: {table.n_items} items, {len(table.sid2items)} unique SIDs <- {path}")
+        items = sorted(table.item2sid)
+        return items, torch.tensor([table.item2sid[item] for item in items])
+
     out_dir = output_dir(data_cfg, category)
     sid_path = Path(data_cfg.get("sid_path", out_dir / "sid.json"))
     with sid_path.open(encoding="utf-8") as handle:
@@ -25,8 +29,17 @@ def main(cfg=None):
         if sid["config"][key] != sid_cfg[key]:
             raise ValueError(f"RPG SID {key} changed. Rebuild it with python -m src.data.rpg_sid.")
 
-    item_ids = sorted(map(int, sid["codes"]))
-    codes = torch.tensor([sid["codes"][str(item)] for item in item_ids])
+    items = sorted(map(int, sid["codes"]))
+    return items, torch.tensor([sid["codes"][str(item)] for item in items])
+
+
+def main(cfg=None):
+    cfg = cfg or load_config("rpg")
+    data_cfg, sid_cfg, model_cfg = cfg["data"], cfg["sid"], cfg["model"]
+    train_cfg, eval_cfg = cfg["training"], cfg["evaluation"]
+    category = resolve_category(data_cfg)
+    out_dir = output_dir(data_cfg, category)
+    item_ids, codes = load_codes(data_cfg, sid_cfg, category)
     set_seed(train_cfg["seed"])
     device = pick_device()
     train = read_split(data_cfg["root"], category, "train")

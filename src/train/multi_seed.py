@@ -79,7 +79,10 @@ def main():
     if args.model == "rearec":
         root /= args.method
     if args.model == "rpg":
-        cfg["data"]["sid_path"] = str(rpg_dir(cfg["data"], category) / "sid.json")
+        if "index" in cfg["sid"]:
+            root /= cfg["sid"]["type"]
+        else:
+            cfg["data"]["sid_path"] = str(rpg_dir(cfg["data"], category) / "sid.json")
         cfg["evaluation"].setdefault("seed", cfg["training"]["seed"])
 
     root /= datetime.now().strftime("%Y%m%d_%H%M%S_%f")

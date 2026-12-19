@@ -56,9 +56,23 @@ DATASET=games .venv/bin/python -m src.train.rpg
 DATASET=games .venv/bin/python -m src.eval.rpg
 ```
 
-SID、最佳 checkpoint 和测试指标写入 `runs/rpg/<Category>/`。
+OPQ 结果写入 `runs/rpg/<Category>/`。
 
 离线使用 Sentence-T5 时，安装 `sentence-transformers==5.1.0`，将 `sid.encoder` 指向完整的模型目录，并设置 `sid.pca_dim = 128`。
+
+复用三层 RQ-VAE SID，无需构建 OPQ。结果写入 `runs/rpg_<RPG_SID>/<Category>/`，同分候选按物品 ID 升序排列。
+
+| RPG_SID | 索引 |
+|---|---|
+| `rqvae` | 当前 `data/raw/Amazon/index/<Category>.index.json` |
+| `rqvae_own` | 自训 `runs/rqvae/<Category>/index.own.json` |
+| `rqvae_official` | 上游备份 `data/raw_official_backup/<Category>/<Category>.index.json` |
+
+```bash
+DATASET=industrial RPG_SID=rqvae .venv/bin/python -m src.train.rpg
+DATASET=industrial RPG_SID=rqvae .venv/bin/python -m src.eval.rpg
+DATASET=industrial RPG_SID=rqvae .venv/bin/python -m src.train.multi_seed rpg
+```
 
 ## LC-Rec
 
