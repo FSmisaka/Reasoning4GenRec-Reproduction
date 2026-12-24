@@ -11,6 +11,7 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
 from config import load_config
+from src.data.splits import split_csv
 from src.eval.metrics import rank_metrics, rank_of
 from src.models.sasrec_mini import SASRecMiniOneRec
 from src.train.common import (
@@ -83,7 +84,7 @@ def main(cfg=None):
     fname = f"{category}_5_2016-10-2018-11.csv"
     train_df = pd.read_csv(os.path.join(data_root, "train", fname))
     valid_df = pd.read_csv(os.path.join(data_root, "valid", fname))
-    test_df = pd.read_csv(os.path.join(data_root, "test", fname))
+    test_df = pd.read_csv(split_csv(data_root, category, "test"))
     info_path = os.path.join(
         data_root, "info", f"{category}_5_2016-10-2018-11.txt"
     )

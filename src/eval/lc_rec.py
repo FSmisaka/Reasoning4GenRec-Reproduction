@@ -6,6 +6,7 @@ from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
 
 from config import load_config
+from src.data.splits import eval_suffix
 from src.data.lc_rec import PROMPTS, output_dir, prompt_ids, read_split, sequence_rows
 from src.eval.metrics import rank_metrics, rank_of
 from src.train.common import pick_device, resolve_category
@@ -95,7 +96,8 @@ def main():
     rows = read_split(data, category, "test")
     results = evaluate(model, tokenizer, rows, sid_index, data, cfg["evaluation"])
     legacy = results["sid_token_lengths"] != [len(next(iter(sid_index.values())))]
-    path = run_dir / ("metrics_reencoded.json" if legacy else "metrics.json")
+    stem = "metrics_reencoded" if legacy else "metrics"
+    path = run_dir / f"{stem}{eval_suffix(category)}.json"
     path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print(path)
     print(results["test"])

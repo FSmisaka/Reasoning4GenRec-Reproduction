@@ -6,6 +6,8 @@ import random
 import numpy as np
 import torch
 
+from src.data.splits import eval_suffix
+
 
 def set_seed(seed):
     random.seed(seed)
@@ -45,15 +47,17 @@ def run_config(cfg, category):
 
 def save_run(out_dir, config, best_valid, test_metrics, paper_ref):
     os.makedirs(out_dir, exist_ok=True)
+    suffix = eval_suffix(config["data"]["category"])
     payload = {
         "config": config,
         "best_valid": best_valid,
         "test": test_metrics,
-        "paper_reference": paper_ref,
+        "paper_reference": None if suffix else paper_ref,
     }
-    with open(os.path.join(out_dir, "metrics.json"), "w") as f:
+    path = os.path.join(out_dir, f"metrics{suffix}.json")
+    with open(path, "w") as f:
         json.dump(payload, f, indent=2)
-    print(f"[run] saved {out_dir}/metrics.json")
+    print(f"[run] saved {path}")
 
 
 PAPER_REF = {
@@ -109,7 +113,7 @@ PAPER_REF = {
 
 
 def print_comparison(model_name, category, test_metrics):
-    ref = PAPER_REF.get((category, model_name))
+    ref = None if eval_suffix(category) else PAPER_REF.get((category, model_name))
     print(f"\n===== {model_name} on {category} (test) =====")
     print(f"{'metric':<12}{'repro':>10}{'paper':>10}")
     for k in ["Recall@5", "NDCG@5", "Recall@10", "NDCG@10"]:

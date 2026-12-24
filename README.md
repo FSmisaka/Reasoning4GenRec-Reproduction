@@ -36,6 +36,14 @@ office / industrial 把 `games` 换掉即可。
 
 ## 5 seed 批量实验
 
+所有模型默认使用原始测试集（`TEST_SET=full`）。命令前加 `TEST_SET=no116` 仅从 Games 测试集排除历史与目标均为 1747 的 116 条记录（6,142 → 6,026），训练和验证不变。过滤版批次目录带 `_no116` 后缀。
+
+```bash
+TEST_SET=no116 DATASET=games .venv/bin/python -m src.train.multi_seed tiger
+TEST_SET=no116 DATASET=games .venv/bin/python -m src.train.multi_seed rearec --method prl
+TEST_SET=no116 DATASET=games .venv/bin/python -m src.train.multi_seed rpg
+```
+
 每条命令依次用 seed 42–46 独立训练，每次按相同协议测试一次。`runs/multi_seed/<模型>/<Category>/` 下按批次保存结果，`summary.json` 汇总各 seed 的指标及均值 ± 样本标准差。
 
 ```bash

@@ -1,12 +1,13 @@
 """Amazon splits and chat formatting shared by all GainReason stages."""
 
 import ast
-import csv
 import json
 import random
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from src.data.splits import split_rows
 
 
 SID_BEGIN_TOKEN = "<|sid_begin|>"
@@ -50,12 +51,10 @@ def sample_records(records, size, seed):
 
 
 def load_split(data_root, category, split, *, max_history=None, sample=-1, seed=42):
-    path = Path(data_root) / split / f"{category}_5_2016-10-2018-11.csv"
     if max_history is not None and max_history < 1:
         raise ValueError("max_history must be positive")
     start = -max_history if max_history is not None else 0
-    with path.open(encoding="utf-8", newline="") as handle:
-        rows = sample_records(list(csv.DictReader(handle)), sample, seed)
+    rows = sample_records(list(split_rows(data_root, category, split)), sample, seed)
     return [
         GainReasonExample(
             history=tuple(ast.literal_eval(row["history_item_sid"])[start:]),

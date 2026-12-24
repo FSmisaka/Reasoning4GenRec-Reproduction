@@ -24,13 +24,14 @@ import sys
 import pandas as pd
 
 from config import load_config
+from src.data.splits import eval_suffix, split_csv
 from src.train.common import resolve_category
 
 
 def build_subset(data_cfg, max_len):
     category = resolve_category(data_cfg)
     fname = f"{category}_5_2016-10-2018-11.csv"
-    src = os.path.join(data_cfg["root"], "test", fname)
+    src = split_csv(data_cfg["root"], category, "test")
     df = pd.read_csv(src)
     lens = df["history_item_sid"].map(
         lambda s: len(ast.literal_eval(s)) if isinstance(s, str) else 999
@@ -38,7 +39,7 @@ def build_subset(data_cfg, max_len):
     sub = df[lens <= max_len]
     out_dir = os.path.join("temp", "sidreasoner", "short")
     os.makedirs(out_dir, exist_ok=True)
-    out = os.path.join(out_dir, f"{category}_le{max_len}.csv")
+    out = os.path.join(out_dir, f"{category}_le{max_len}{eval_suffix(category)}.csv")
     sub.to_csv(out, index=False)
     print(
         f"[short] {category}: {len(sub)}/{len(df)} 行 history<= {max_len} -> {out}"

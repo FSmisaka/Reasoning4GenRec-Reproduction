@@ -17,6 +17,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from config import load_config
+from src.data.splits import split_csv
 from src.data.sidreasoner_data import EvalSidDataset
 from src.models.sidreasoner import category_phrase
 from src.train.common import resolve_category
@@ -59,7 +60,6 @@ def main(cfg=None, base_model=None, test_data_path=None, result_json_data=None):
     category = resolve_category(data_cfg)
 
     root = data_cfg["root"]
-    fname = f"{category}_5_2016-10-2018-11.csv"
     # info 目录为 SID\ttitle\titem_id 的 .txt(与 train/test 的 .csv 不同)
     info_file = os.path.join(root, "info", f"{category}_5_2016-10-2018-11.txt")
     if base_model is None:
@@ -80,7 +80,7 @@ def main(cfg=None, base_model=None, test_data_path=None, result_json_data=None):
         else:
             base_model = stage
     if test_data_path is None:
-        test_data_path = os.path.join(root, "test", fname)
+        test_data_path = split_csv(root, category, "test")
     if result_json_data is None:
         from src.data.sid_switch import sid_suffix
         from src.eval.result_routing import build_result_path

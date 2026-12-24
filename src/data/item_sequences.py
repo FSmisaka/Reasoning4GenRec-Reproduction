@@ -1,7 +1,8 @@
 import ast
-import csv
 import json
 from pathlib import Path
+
+from src.data.splits import split_rows
 
 
 def read_item_ids(data_root, category):
@@ -11,12 +12,10 @@ def read_item_ids(data_root, category):
 
 
 def read_split(data_root, category, split):
-    path = Path(data_root) / split / f"{category}_5_2016-10-2018-11.csv"
-    with path.open(encoding="utf-8", newline="") as handle:
-        return [
-            (ast.literal_eval(row["history_item_id"]), int(row["item_id"]))
-            for row in csv.DictReader(handle)
-        ]
+    return [
+        (ast.literal_eval(row["history_item_id"]), int(row["item_id"]))
+        for row in split_rows(data_root, category, split)
+    ]
 
 
 def build_loader(rows, item_ids, max_history, batch_size, *, shuffle=False):

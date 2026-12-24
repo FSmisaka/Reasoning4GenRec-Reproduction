@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from src.data.sid import SidTable
+from src.data.splits import split_csv
 
 _SID_RE = re.compile(r"<[abc]_(\d+)>")
 
@@ -56,13 +57,12 @@ def _load_split(csv_path):
 
 
 def load_bundle(data_root, category):
-    fname = f"{category}_5_2016-10-2018-11.csv"
     sid_table = SidTable.from_index_json(
         os.path.join(data_root, "index", f"{category}.index.json")
     )
     splits = {}
     for name in ("train", "valid", "test"):
-        splits[name] = _load_split(os.path.join(data_root, name, fname))
+        splits[name] = _load_split(split_csv(data_root, category, name))
     return DatasetBundle(
         category=category,
         sid_table=sid_table,

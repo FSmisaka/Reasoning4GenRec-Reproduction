@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from config import load_config
+from src.data.splits import eval_suffix
 from src.data.rpg import output_dir as rpg_dir
 from src.eval.sidreasoner_metrics import aggregate_metrics
 from src.train.common import resolve_category
@@ -56,7 +57,7 @@ def run_seed(args, base, category, directory, seed):
     print(f"[{args.model}] seed={seed} -> {output}", flush=True)
     for command in commands(args):
         subprocess.run(command, env=env, check=True)
-    return json.loads((output / "metrics.json").read_text())["test"]
+    return json.loads((output / f"metrics{eval_suffix(category)}.json").read_text())["test"]
 
 
 def main():
@@ -85,13 +86,15 @@ def main():
             cfg["data"]["sid_path"] = str(rpg_dir(cfg["data"], category) / "sid.json")
         cfg["evaluation"].setdefault("seed", cfg["training"]["seed"])
 
-    root /= datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    suffix = eval_suffix(category)
+    root /= datetime.now().strftime("%Y%m%d_%H%M%S_%f") + suffix
     root.mkdir(parents=True)
     results = {
         seed: run_seed(args, cfg, category, root / f"seed_{seed}", seed)
         for seed in SEEDS
     }
     summary = aggregate_metrics(results)
+    summary["test_set"] = suffix.lstrip("_") or "full"
     path = root / "summary.json"
     path.write_text(json.dumps(summary, indent=2) + "\n")
     for metric, stats in summary["metrics"].items():

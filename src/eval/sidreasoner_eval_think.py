@@ -28,6 +28,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from config import load_config
+from src.data.splits import split_csv
 from src.data.sidreasoner_data import Reasoning_Eval_Dataset
 from src.eval.sidreasoner_metrics import (
     aggregate_metrics,
@@ -84,13 +85,12 @@ def main(
     category = resolve_category(data_cfg)
 
     root = data_cfg["root"]
-    fname = f"{category}_5_2016-10-2018-11.csv"
     # info 目录为 SID\ttitle\titem_id 的 .txt(与 train/test 的 .csv 不同)
     info_file = os.path.join(root, "info", f"{category}_5_2016-10-2018-11.txt")
     item_file = os.path.join(root, "index", f"{category}.item.json")
     index_file = os.path.join(root, "index", f"{category}.index.json")
     if test_data_path is None:
-        test_data_path = os.path.join(root, "test", fname)
+        test_data_path = split_csv(root, category, "test")
     if base_model is None:
         base_model = os.environ.get("MODEL") or eval_cfg["think_eval_model"]
     if not base_model:

@@ -1,5 +1,4 @@
 import ast
-import csv
 import json
 import random
 from dataclasses import dataclass
@@ -7,6 +6,7 @@ from pathlib import Path
 
 from torch.utils.data import ConcatDataset, Dataset
 
+from src.data.splits import split_rows
 from src.data.rqvae_embed import _parse_maybe_list
 
 
@@ -54,13 +54,11 @@ def output_dir(data, category):
 
 
 def read_split(data, category, split):
-    path = Path(data["root"]) / split / f"{category}_5_2016-10-2018-11.csv"
-    with path.open(encoding="utf-8", newline="") as handle:
-        return [
-            Interaction(row["user_id"], tuple(ast.literal_eval(row["history_item_id"])),
-                        int(row["item_id"]))
-            for row in csv.DictReader(handle)
-        ]
+    return [
+        Interaction(row["user_id"], tuple(ast.literal_eval(row["history_item_id"])),
+                    int(row["item_id"]))
+        for row in split_rows(data["root"], category, split)
+    ]
 
 
 def read_catalog(data, category, kind):

@@ -38,6 +38,8 @@ seed 采样, 由 think 评测自行追加)、_summary(跨 seed 汇总, 同上)�
 import os
 import re
 
+from src.data.splits import eval_suffix
+
 # category -> 第一层目录名
 DATASET_DIRS = {
     "Video_Games": "Games",
@@ -164,5 +166,6 @@ def build_result_path(
     label = model_step_label(model)
     if sid_sfx and not sid_sfx.startswith("_"):
         sid_sfx = "_" + sid_sfx
+    sid_sfx += eval_suffix(category)
     name = f"{mode_prefix}_{label}{sid_sfx}.json" if mode_prefix else f"{label}{sid_sfx}.json"
     return os.path.join(d, name)

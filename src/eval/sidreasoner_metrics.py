@@ -25,6 +25,8 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from src.data.splits import test_csv
+
 TOPK_LIST = [1, 3, 5, 10, 20, 50]
 
 # 双测 t 分位数表 {置信水平: {自由度: t 值}}, df 1..30;
@@ -51,7 +53,7 @@ _T_TABLE = {
 def split(input_path, output_path, cuda_list, num_samples=-1):
     if isinstance(cuda_list, int):
         cuda_list = [cuda_list]
-    df = pd.read_csv(input_path)
+    df = pd.read_csv(test_csv(input_path))
     if num_samples is not None and int(num_samples) > -1:
         num_samples = int(num_samples)
         df = df.head(num_samples) if num_samples > 0 else df.iloc[0:0]

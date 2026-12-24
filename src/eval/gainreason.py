@@ -12,6 +12,7 @@ from tqdm import tqdm
 from transformers import GenerationConfig
 
 from config import load_config
+from src.data.splits import eval_suffix
 from src.data.gainreason import load_sid_index, load_split
 from src.eval.metrics import rank_metrics, rank_of
 from src.models.gainreason import checkpoint_path, load_model, sid_token_ids
@@ -184,7 +185,7 @@ def main(cfg=None, output=None):
     label = model_path.parent.name if model_path.name == "final_checkpoint" else model_path.name
     if model_path.name.startswith("global_step_") and model_path.parent.name in ("rl", "rl_sidreasoner"):
         label = f"{model_path.parent.name}_{model_path.name}"
-    output_path = Path(output or Path(options["output_dir"]) / category / f"{label}.json")
+    output_path = Path(output or Path(options["output_dir"]) / category / f"{label}{eval_suffix(category)}.json")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "model": str(model_path),
