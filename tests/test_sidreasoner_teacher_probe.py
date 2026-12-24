@@ -33,6 +33,25 @@ def test_metrics_and_repeated_target():
     assert not score(probe.P4, f"{A}, {B}. {A}")["ordered_history"]
     assert not score(probe.P4, f"{A}, {A}, {B}.")["target_after_history"]
     assert score(probe.P4, f"{A}, {A}, {B}. Then {A}.")["target_after_history"]
+    assert score(probe.P4, f"{A}, {A}, {B}. Then {A}.")["target_at_end"]
+    assert not score(probe.P4, f"{A}, {A}, {B}. {A} fits.")["target_at_end"]
+
+
+def test_second_paragraph_and_budget():
+    tok = Tokenizer(models.WordLevel({"?": 0}, unk_token="?"))
+    tok.add_tokens(["<think>", "</think>"])
+    row = {"history_item_sid": repr([A]), "item_sid": B, "history_item_title": "['Game Name']"}
+    pairs = []
+    for text in ["Game name.\n\nTaken together, these choices matter.", "Other.\n\nTaken together, this fits.", "Only one."]:
+        limit = len(tok.encode(f"<think>\n{text}\n</think>").ids)
+        assert probe.metrics(probe.P3, text, row, tok, limit - 1)["over_think_budget"]
+        scored = probe.metrics(probe.P3, text, row, tok, limit)
+        pairs.append({"metrics": {"v": {probe.P3: scored}}, "outputs": {"v": {probe.P3: text}}})
+    stats = probe.summarize(pairs, probe.P3, "v")
+    assert stats["second_opening"] == "taken together"
+    assert stats["second_opening_rate"] == 2/3
+    assert stats["history_title_match"] == 1/3
+    assert not stats["over_think_budget"]
 
 
 @pytest.fixture

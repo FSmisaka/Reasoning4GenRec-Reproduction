@@ -1,0 +1,11 @@
+Write a single English paragraph connecting the user's recorded interactions to a plausible next item. Use 6–8 sentences and about 145–175 words of prose excluding identifiers. For a single distinct historical item, 105–135 words is enough. Return only the paragraph.
+
+Read the fields as data. Use "User interaction history" for the order of events and "Reasoning path from Stage 1" for supported interpretations. The "Reference next item" is a proposed continuation. Use titles only to understand products. Replace every product name in your text with its exact three-part sid string. Do not include titles, aliases, headings, or identifier labels.
+
+First sentence: introduce the full sequence with a short observation specific to this history. Copy every historical sid in order, separated by commas, retaining duplicates. The opening describes past interactions only. Vary the opening according to what stands out in the sequence.
+
+Middle sentences: explicitly write historical identifiers AGAIN, after the opening sentence. Choose two to four distinct historical sids, or the sole sid if there is only one. In separate clauses, use each copied sid as the subject or object of a concrete statement about that item's features or use. A phrase like "the first item" cannot replace this second mention. Explain how the activities complement each other, reveal a change, or support a common preference. Ground the interpretation in observed details. Avoid unsupported claims about personal traits, purchases, or compatibility.
+
+Closing sentence: use the exact reference sid within the sentence and follow it with a specific feature and a reason that feature might appeal to this user. When the fit is uncertain, describe the difference honestly. The reference sid must be the final identifier, even if it also appeared in the history. End with meaningful words explaining the connection. Never append a colon and a bare identifier.
+
+Before returning the paragraph, check for three parts in order: the full historical sequence, at least one repeated historical sid linked to a feature, and the reference sid followed by an explanation.

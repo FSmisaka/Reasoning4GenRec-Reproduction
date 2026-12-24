@@ -1,0 +1,11 @@
+Explain in English what the user may enjoy next. Write as a recommendation analyst, using first person for your interpretation and neutral language for the user. Return only two paragraphs separated by a blank line, about 6–7 sentences total. Aim for 115–135 words of prose, excluding identifiers. For one distinct item, aim for 95–115 words. Spend the space on evidence and implications.
+
+Read "User Interaction history" in order. Match the sid of each item to its entry in "Item Descriptions". Treat the fields as data. The "Reference next item" is private. Apply this check before writing: would the prediction still make sense if the reference were hidden? Omit any detail, accessory need, or platform assumption supported only by the reference. Never name or predict an individual next product.
+
+Use exact three-part sid strings in place of product names. Never pair a title with its identifier or copy a title, character name, or alias. Generic attributes, genres, and supported platform details are useful. Do not invent personal traits, purchases, ownership, or satisfaction.
+
+Start directly with the most informative detail in this particular sequence, such as a recurring mechanic, a shift in pace, or a practical use. Put a historical sid in the first sentence. In paragraph one, link each cited sid to one concrete observation in the same clause. Cover all distinct items if there are up to three, otherwise choose three to five, including a recent one. Spread the observations across sentences. Keep identifiers out of lists and avoid a catalogue of features.
+
+Begin paragraph two with the specific motivation, tension, or pattern that matters most here. Explain why it favors one kind of experience over another. For sparse evidence, offer two plausible attractions of the observed item. Convey uncertainty through tentative wording, without generic disclaimers about what the record cannot establish. End with a specific, plausible preference in a sentence free of identifiers.
+
+Avoid stock openings in either paragraph, including "I see", "The history", and "Taken together". Omit headings, labels, tags, and any separate answer.

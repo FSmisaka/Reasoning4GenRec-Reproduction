@@ -101,7 +101,7 @@ def load_tokenizer(cfg, category, indices, override, pairs):
     raise ValueError("找不到本地 Qwen3 分词器，请指定 --tokenizer 路径或 tokenizer.json")
 
 
-def metrics(field, text, row, tok):
+def metrics(field, text, row, tok, think_limit=256):
     history = ast.literal_eval(row["history_item_sid"])
     target = row["item_sid"]
     text = text.strip()
@@ -113,11 +113,16 @@ def metrics(field, text, row, tok):
         "no_sid": not ids,
         "history_coverage": len(allowed.intersection(ids)) / len(allowed),
         "malformed_sid": bool(re.search(r"<[abc]_", SID.sub("", text))),
+        "history_title_match": any(
+            len(title.strip()) >= 6 and title.strip().casefold() in text.casefold()
+            for title in ast.literal_eval(row.get("history_item_title", "[]"))
+        ),
     }
     if field == P3:
         sentences = re.split(r"(?<=[.!?])\s+", text)
         last = SID.findall(sentences[-1])
         result.update(
+            over_think_budget=len(tok.encode(f"<think>\n{text}\n</think>", add_special_tokens=False).ids) > think_limit,
             sid_in_last=bool(last),
             sids_only_in_last=bool(last) and len(last) == len(ids),
             i_see=bool(re.match(r"I see\b", text, re.I)),
@@ -130,6 +135,7 @@ def metrics(field, text, row, tok):
             ordered_history=prefix,
             target_present=target in ids,
             target_after_history=prefix and target in ids[len(history):],
+            target_at_end=text.rstrip(".!? ").endswith(target),
             history_reused=prefix and bool((set(history) - {target}).intersection(ids[len(history):])),
         )
     result["unexpected_sid"] = bool(set(ids) - allowed)
@@ -141,11 +147,21 @@ def summarize(pairs, field, label):
     texts = [p["outputs"][label][field] for p in pairs]
     openings = Counter(" ".join(SID.sub("SID", s).lower().split()[:3]) for s in texts)
     top, count = openings.most_common(1)[0]
-    return {
+    stats = {
         "n": len(rows),
         **{k: mean(row[k] for row in rows) for k in rows[0]},
         "top_opening": top, "top_opening_rate": count / len(rows),
     }
+    if field == P3:
+        second = Counter()
+        for text in texts:
+            paragraphs = re.split(r"\n\s*\n", text.strip())
+            if len(paragraphs) > 1:
+                words = SID.sub("SID", paragraphs[1]).lower().split()
+                second[" ".join(words[:2]).rstrip(",.:")] += 1
+        top, count = second.most_common(1)[0] if second else ("", 0)
+        stats.update(second_opening=top, second_opening_rate=count / len(rows))
+    return stats
 
 
 class Probe:
@@ -201,12 +217,12 @@ class Probe:
         }
 
 
-def report(pairs, tok, baselines, prompts):
+def report(pairs, tok, baselines, prompts, think_limit):
     for pair in pairs:
         row = pair["input"]
         pair["bucket"] = bucket(len(ast.literal_eval(row["history_item_sid"])))
         pair["metrics"] = {
-            label: {f: metrics(f, fields[f], row | fields, tok) for f in (P3, P4) if f in fields}
+            label: {f: metrics(f, fields[f], row | fields, tok, think_limit) for f in (P3, P4) if f in fields}
             for label, fields in pair["outputs"].items()
         }
 
@@ -235,10 +251,13 @@ def report(pairs, tok, baselines, prompts):
             if field == P3:
                 print(f"           末句有 SID {v['sid_in_last']:.1%}  仅末句有 SID {v['sids_only_in_last']:.1%}  "
                       f"I see {v['i_see']:.1%}")
+                print(f"           含思考标签超过 {think_limit} tokens {v['over_think_budget']:.1%}  "
+                      f"第二段最常见前两词 {v['second_opening']!r} {v['second_opening_rate']:.1%}")
             else:
                 print(f"           历史顺序完整 {v['ordered_history']:.1%}  "
                       f"完整历史后出现目标 {v['target_after_history']:.1%}  "
-                      f"正文再次引用历史 {v['history_reused']:.1%}")
+                      f"正文再次引用历史 {v['history_reused']:.1%}  目标 SID 收尾 {v['target_at_end']:.1%}")
+            print(f"           命中历史完整标题（至少 6 字符） {v['history_title_match']:.1%}")
             print(f"           SID 格式异常 {v['malformed_sid']:.1%}  范围外 SID {v['unexpected_sid']:.1%}")
             print(f"           最常见前三词 {v['top_opening']!r} {v['top_opening_rate']:.1%}")
     return summary
@@ -308,7 +327,8 @@ def main(argv=None):
                 probe.run(pair, prompts, indices, items)
                 print(f"[{i}/{len(pairs)}] API {probe.calls}  缓存 {probe.hits}  {pair['errors'] or 'OK'}", flush=True)
             manifest.update(api_calls=probe.calls, cache_hits=probe.hits)
-    summary = report(pairs, tok, paths, prompts)
+    manifest["think_limit"] = cfg.get("evaluation", {}).get("think_max_new_tokens", 256)
+    summary = report(pairs, tok, paths, prompts, manifest["think_limit"])
     with (run / "samples.jsonl").open("w", encoding="utf-8") as f:
         for pair in pairs:
             print(json.dumps(pair, ensure_ascii=False), file=f)
