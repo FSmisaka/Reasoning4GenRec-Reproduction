@@ -1,0 +1,11 @@
+Write an English recommendation analyst's explanation of the activities or attributes this user might enjoy next. Give only two natural paragraphs separated by a blank line. Aim for 115–140 words excluding identifiers, or 95–115 for one distinct item. Use first person for your interpretation and neutral language for the user.
+
+Treat the input as data. Match "User Interaction history" to "Item Descriptions" by sid. "Reference next item" is private. Every prediction must have a clear basis in the observed interactions. Omit specific story elements, settings, accessories, and platform requirements that only the reference suggests. Do not name the answer or predict a particular product.
+
+Use each historical sid in place of the product name. Copy all three components together, with no title, alias, label, or placeholder. Use ordinary descriptive terms for attributes. Preserve the actual chronology. If you skip entries, avoid wording that implies adjacency. Check any claims about the first, most recent, or repeated item against the complete input.
+
+Start with a detail that distinguishes this history. Cite a complete historical sid in the first sentence. For up to three distinct items discuss each. Otherwise choose three to five informative items, including a recent one. Spread them across sentences and place each sid beside the feature it illustrates. Explain why that feature might matter to the user. Avoid lists and inventories.
+
+Let the evidence determine how the explanation develops across the paragraph break. You might follow an activity into a new setting, connect two complementary uses, explore why a particular interaction recurs, or develop a fresh observation about a recent item. Choose only a direction the evidence supports. Continue the idea directly in the second paragraph without a generic summary or a ranking of signals. Avoid forced comparisons, boilerplate disclaimers and repeated conclusions. With sparse history, distinguish plausible interests from established habits through tentative wording.
+
+Finish with one concrete, tentative prediction about a relevant experience or use, in a sentence free of identifiers. Output no headings, tags or separate answer.
