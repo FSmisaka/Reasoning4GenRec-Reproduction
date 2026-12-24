@@ -117,6 +117,23 @@ def validate_sids(text, allowed, prefix=()):
     return text
 
 
+def teacher_messages(prompt, data):
+    return [
+        {"role": "system", "content": prompt},
+        {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+    ]
+
+
+def reply_text(reply):
+    if not reply.choices:
+        raise ValueError("no choices returned")
+    choice = reply.choices[0]
+    text = (choice.message.content or "").rsplit("</think>", 1)[-1].strip()
+    if choice.finish_reason != "stop" or not text or "<think>" in text:
+        raise ValueError(f"no complete answer (finish_reason={choice.finish_reason})")
+    return text
+
+
 class Teacher:
     def __init__(self, client, base_url, cache):
         self.client = client
@@ -127,10 +144,7 @@ class Teacher:
     def generate(self, prompt, data, parse, *, step, retry_hint):
         if self.cache is None:
             raise MissingReply(step)
-        messages = [
-            {"role": "system", "content": prompt},
-            {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
-        ]
+        messages = teacher_messages(prompt, data)
         # Keep the original request as the cache key for corrected replies too.
         key = fingerprint([LUNA, self.base_url, messages])
         with self.lock:
@@ -144,12 +158,7 @@ class Teacher:
         for attempt in range(3):
             reply = self.client.chat.completions.create(model=LUNA, messages=request)
             try:
-                if not reply.choices:
-                    raise ValueError("no choices returned")
-                choice = reply.choices[0]
-                text = (choice.message.content or "").rsplit("</think>", 1)[-1].strip()
-                if choice.finish_reason != "stop" or not text or "<think>" in text:
-                    raise ValueError(f"no complete answer (finish_reason={choice.finish_reason})")
+                text = reply_text(reply)
                 parsed = parse(text)
             except ValueError as error:
                 if attempt == 2:
