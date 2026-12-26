@@ -1,9 +1,62 @@
+import json
+import string
+
+import pandas as pd
 from tokenizers import Tokenizer, models, normalizers
 from transformers import AutoTokenizer, LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 
-from src.data.lc_rec import InstructionDataset, PROMPTS
+from config.lc_rec import CONFIG
+from src.data.lc_rec import InstructionDataset, PROMPTS, alignment_datasets, alignment_paths, sid_prompt_ids
 from src.eval.lc_rec import catalog_tokens, ranked_items
 from src.models.lc_rec import load_model_and_tokenizer
+from src.train.lc_rec import training_options
+
+
+def test_sidreasoner_alignment_and_eval_prefix(tmp_path, monkeypatch):
+    monkeypatch.setenv("LC_REC_SID_ROOT", str(tmp_path / "official"))
+    paths = alignment_paths({"root": tmp_path}, "Video_Games")
+    paths["index_file"].parent.mkdir(parents=True)
+    paths["item_file"].parent.mkdir()
+    index = {str(i): [f"<{letter}_{i}>" for letter in "abc"] for i in (0, 1)}
+    paths["index_file"].write_text(json.dumps(index))
+    paths["item_file"].write_text(json.dumps({
+        "0": {"title": "Alpha", "description": "first"},
+        "1": {"title": "Beta", "description": "second"},
+    }))
+    history, target = ("".join(tokens) for tokens in index.values())
+    row = dict(history_item_id=[0], item_id=1, history_item_title=["Alpha"], item_title="Beta",
+               history_item_sid=[history], item_sid=target)
+    for split in ("train_file", "valid_file"):
+        pd.DataFrame([row]).to_csv(paths[split], index=False)
+
+    vocab = {c: i for i, c in enumerate(string.printable)}
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=Tokenizer(models.BPE(vocab, [])), eos_token="</s>",
+        chat_template=(
+            "{% for m in messages %}{{ m.role + ':' + m.content + eos_token }}{% endfor %}"
+            "{% if add_generation_prompt and not enable_thinking %}assistant:{% endif %}"
+        ),
+    )
+    tokenizer.add_tokens(index["0"] + index["1"])
+    tasks, valid = alignment_datasets(paths, tokenizer, 1024, "Video_Games", 42)
+    assert [len(t) for t in tasks] == [1, 4, 1, 1, 1]
+    answers = [history, target]
+    expected = [target, "Alpha", "Beta", *answers, "Beta", '"Beta"\n', target]
+    assert [[v for v in row["labels"] if v != -100] for t in tasks for row in t] == [
+        tokenizer.encode(answer, add_special_tokens=False) for answer in expected
+    ]
+    prefix = sid_prompt_ids(tokenizer, history, 1024)
+    code = tokenizer.convert_tokens_to_ids(index["1"])
+    assert valid[0] == tasks[0][0]
+    assert valid[0]["input_ids"] == prefix + code + [tokenizer.eos_token_id]
+    assert valid[0]["labels"] == [-100] * len(prefix) + code + [-100]
+
+
+def test_global_batch_size():
+    for world_size in (1, 4):
+        opts = training_options(CONFIG["training"], world_size)
+        assert opts["per_device_train_batch_size"] * opts["gradient_accumulation_steps"] * world_size == 1024
+        assert opts["learning_rate"] == 3e-4
 
 
 def test_adjacent_sid_tokens_match_generation_after_reload(tmp_path):

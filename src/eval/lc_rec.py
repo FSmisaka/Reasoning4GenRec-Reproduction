@@ -7,7 +7,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
 
 from config import load_config
 from src.data.splits import eval_suffix
-from src.data.lc_rec import PROMPTS, output_dir, prompt_ids, read_split, sequence_rows
+from src.data.lc_rec import PROMPTS, output_dir, prompt_ids, read_split, sequence_rows, sid_prompt_ids
 from src.eval.metrics import rank_metrics, rank_of
 from src.train.common import pick_device, resolve_category
 
@@ -65,11 +65,16 @@ def evaluate(model, tokenizer, rows, sid_index, data, options):
     print("SID token lengths:", lengths, flush=True)
     prompt_limit = tokenizer.model_max_length - max(lengths) - 1
     results = []
-    for prompt, _ in PROMPTS["seqrec"]:
+    templates = [None] if model.config.model_type == "qwen3" else [p for p, _ in PROMPTS["seqrec"]]
+    for prompt in templates:
         ranks = []
         for start in tqdm(range(0, len(rows), batch_size), desc="LC-Rec test"):
             batch = examples[start:start + batch_size]
-            prompts = [prompt_ids(tokenizer, prompt.format_map(row), prompt_limit) for row in batch]
+            prompts = [
+                sid_prompt_ids(tokenizer, row["history"], prompt_limit) if prompt is None
+                else prompt_ids(tokenizer, prompt.format_map(row), prompt_limit)
+                for row in batch
+            ]
             predictions = ranked_items(model, tokenizer, prompts, catalog, allowed, options["num_beams"])
             ranks.extend(rank_of(row.target, ranked) for row, ranked in zip(
                 rows[start:start + batch_size], predictions

@@ -1,13 +1,23 @@
 import ast
 import json
+import os
 import random
 from dataclasses import dataclass
 from pathlib import Path
 
-from torch.utils.data import ConcatDataset, Dataset
+from torch.utils.data import Dataset
 
-from src.data.splits import split_rows
 from src.data.rqvae_embed import _parse_maybe_list
+from src.data.sidreasoner_data import (
+    FusionSeqRecDataset,
+    SFTData,
+    SidItemFeatDataset,
+    SidSFTDataset,
+    TitleHistory2SidSFTDataset,
+    mask_assistant_response_only,
+)
+from src.data.splits import split_csv, split_rows
+from src.models.sidreasoner import category_phrase
 
 
 PROMPTS = {
@@ -15,21 +25,6 @@ PROMPTS = {
         ("Given this chronological history: {history}. Predict the next item.", "{sid}"),
         ("Which item should follow this sequence of interactions? {history}", "{sid}"),
         ("Recommend one item for a user who interacted with {history}, in that order.", "{sid}"),
-    ),
-    "item2index": (
-        ('Give the semantic ID of the item titled "{title}".', "{sid}"),
-        ("Which item ID matches this description? {description}", "{sid}"),
-        ("Identify the item by its title and details: {title}. {description}", "{sid}"),
-    ),
-    "index2item": (
-        ("What is the title of item {sid}?", "{title}"),
-        ("Describe item {sid}.", "{description}"),
-        ("Give the title and details of item {sid}.", "{title}\n{description}"),
-    ),
-    "fusionseqrec": (
-        ("Predict the title of the next item after {history}.", "{title}"),
-        ("What features might the user want in the next item after {history}?", "{description}"),
-        ("Given the ordered item titles {history_titles}, predict the next item's ID.", "{sid}"),
     ),
     "itemsearch": (
         ("Find an item for this request: {query}", "{sid}"),
@@ -88,37 +83,69 @@ def sequence_rows(rows, sids, max_history):
     ]
 
 
-def training_rows(rows, sids, texts, data, seed, annotations=None):
-    max_history = data["max_history"]
-    sequential = sequence_rows(rows, sids, max_history)
-    catalog = [{**text, "sid": sids[item]} for item, text in texts.items()]
-    titles = {item: text["title"] for item, text in texts.items()}
-    positions = range(len(rows))
-    if 0 < data["fusion_samples"] < len(rows):
-        positions = random.Random(seed).sample(positions, data["fusion_samples"])
-    fusion = [
-        {**sequential[pos], **texts[rows[pos].target],
-         "history_titles": history_text(rows[pos].history[-max_history:], titles)}
-        for pos in positions
-    ]
-    tasks = {
-        "seqrec": sequential,
-        "item2index": catalog,
-        "index2item": catalog,
-        "fusionseqrec": fusion,
+def alignment_paths(data, category):
+    root = Path(data["root"])
+    item = root / "index" / f"{category}.item.json"
+    snapshot = os.environ.get("LC_REC_SID_ROOT")
+    if snapshot:
+        folder = Path(snapshot) / category
+        return {
+            "item_file": item,
+            "index_file": folder / f"{category}.index.json",
+            "train_file": folder / "train_5_2016-10-2018-11.csv",
+            "valid_file": folder / "valid_5_2016-10-2018-11.csv",
+        }
+    return {
+        "item_file": item,
+        "index_file": root / "index" / f"{category}.index.json",
+        "train_file": split_csv(root, category, "train"),
+        "valid_file": split_csv(root, category, "valid"),
     }
-    if annotations is not None:
-        search, preference = [], []
-        by_interaction = {(r.user, r.history, r.target): row for r, row in zip(rows, sequential)}
-        with annotations.open(encoding="utf-8") as handle:
-            for line in handle:
-                label = json.loads(line)
-                key = (label["user"], tuple(label["history"]), label["target"])
-                row = by_interaction[key]
-                search.append({**row, "query": label["query"]})
-                preference.append({**row, "preference": label["preference"]})
-        tasks.update(itemsearch=search, preferenceobtain=preference)
-    return tasks
+
+
+def alignment_datasets(paths, tokenizer, max_length, category, seed):
+    common = dict(
+        tokenizer=tokenizer, max_len=max_length, seed=seed,
+        category=category_phrase(category), mask_assistant=True,
+    )
+    catalog = dict(item_file=paths["item_file"], index_file=paths["index_file"])
+    train = paths["train_file"]
+    tasks = [
+        SidSFTDataset(train_file=train, **common),
+        SidItemFeatDataset(**catalog, **common),
+        FusionSeqRecDataset(train_file=train, **catalog, **common),
+        SFTData(train_file=train, **common),
+        TitleHistory2SidSFTDataset(train_file=train, **catalog, **common),
+    ]
+    valid = SidSFTDataset(train_file=paths["valid_file"], **common)
+    return tasks, valid
+
+
+def annotation_datasets(annotations, data, category, sid_index, tokenizer, max_length):
+    rows = read_split(data, category, "train")
+    sids = {int(item): "".join(tokens) for item, tokens in sid_index.items()}
+    sequential = sequence_rows(rows, sids, data["max_history"])
+    by_interaction = {(r.user, r.history, r.target): row for r, row in zip(rows, sequential)}
+    labeled = []
+    with annotations.open(encoding="utf-8") as handle:
+        for line in handle:
+            label = json.loads(line)
+            key = (label["user"], tuple(label["history"]), label["target"])
+            labeled.append({**by_interaction[key], "query": label["query"], "preference": label["preference"]})
+    return [
+        InstructionDataset(labeled, PROMPTS[task], tokenizer, max_length)
+        for task in ("itemsearch", "preferenceobtain")
+    ]
+
+
+def sid_prompt_ids(tokenizer, history, max_length):
+    messages = [
+        {"role": "system", "content": SidSFTDataset.system_prompt},
+        {"role": "user", "content": SidSFTDataset.user_prompt.format(history=history)},
+    ]
+    return tokenizer.apply_chat_template(
+        messages, add_generation_prompt=True, enable_thinking=False, return_dict=False,
+    )[-max_length:]
 
 
 def prompt_ids(tokenizer, instruction, max_length):
@@ -129,31 +156,29 @@ def prompt_ids(tokenizer, instruction, max_length):
 
 
 class InstructionDataset(Dataset):
-    def __init__(self, rows, templates, tokenizer, max_length, *, sample_prompt=True):
+    def __init__(self, rows, templates, tokenizer, max_length):
         self.rows = rows
         self.templates = templates
         self.tokenizer = tokenizer
         self.max_length = max_length
-        self.sample_prompt = sample_prompt
 
     def __len__(self):
-        return len(self.rows) * (1 if self.sample_prompt else len(self.templates))
+        return len(self.rows)
 
     def __getitem__(self, index):
-        if self.sample_prompt:
-            prompt, response = random.choice(self.templates)
-        else:
-            index, template = divmod(index, len(self.templates))
-            prompt, response = self.templates[template]
+        prompt, response = random.choice(self.templates)
         row = self.rows[index]
+        if self.tokenizer.chat_template:
+            answer = response.format_map(row)
+            messages = [
+                {"role": "user", "content": prompt.format_map(row)},
+                {"role": "assistant", "content": answer},
+            ]
+            ids, mask, labels = mask_assistant_response_only(
+                self.tokenizer, messages, answer, self.max_length
+            )
+            return {"input_ids": ids, "attention_mask": mask, "labels": labels}
         answer = self.tokenizer.encode(response.format_map(row), add_special_tokens=False)
         answer = answer[:self.max_length // 2 - 1] + [self.tokenizer.eos_token_id]
         prefix = prompt_ids(self.tokenizer, prompt.format_map(row), self.max_length - len(answer))
         return {"input_ids": prefix + answer, "labels": [-100] * len(prefix) + answer}
-
-
-def training_dataset(tasks, tokenizer, max_length):
-    return ConcatDataset([
-        InstructionDataset(rows, PROMPTS[task], tokenizer, max_length)
-        for task, rows in tasks.items()
-    ])

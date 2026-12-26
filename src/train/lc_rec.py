@@ -1,24 +1,27 @@
 import argparse
 import json
+import os
 from pathlib import Path
 
 import torch
+from torch.utils.data import ConcatDataset
 from transformers import DataCollatorForSeq2Seq, Trainer, TrainingArguments
 
 from config import load_config
-from src.data.lc_rec import (
-    PROMPTS,
-    InstructionDataset,
-    output_dir,
-    read_catalog,
-    read_item_text,
-    read_split,
-    sequence_rows,
-    training_dataset,
-    training_rows,
-)
+from src.data.lc_rec import alignment_datasets, alignment_paths, annotation_datasets, output_dir
 from src.models.lc_rec import load_model_and_tokenizer
 from src.train.common import resolve_category, set_seed
+
+
+def training_options(training, world_size):
+    options = dict(training)
+    batch = options.pop("batch_size")
+    micro = options["per_device_train_batch_size"] * world_size
+    if batch % micro:
+        raise ValueError(f"Global batch size {batch} must be divisible by {micro}")
+    options["gradient_accumulation_steps"] = batch // micro
+    options["bf16"] = options["bf16"] and torch.cuda.is_available()
+    return options
 
 
 def main():
@@ -31,43 +34,40 @@ def main():
     data = cfg["data"]
     category = resolve_category(data)
     run_dir = output_dir(data, category)
-    options = dict(cfg["training"])
+    world_size = int(os.environ.get("WORLD_SIZE", torch.cuda.device_count() or 1))
+    options = training_options(cfg["training"], world_size)
     seed = options["seed"]
     set_seed(seed)
-    options["bf16"] = options["bf16"] and torch.cuda.is_available()
-    if "warmup_ratio" not in TrainingArguments.__dataclass_fields__:
-        options["warmup_steps"] = options.pop("warmup_ratio")
     train_args = TrainingArguments(
         output_dir=str(run_dir),
         eval_strategy="epoch",
         save_strategy="epoch",
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
+        gradient_checkpointing_kwargs={"use_reentrant": False},
         report_to=[],
         deepspeed=cfg["deepspeed"] if args.deepspeed else None,
         **options,
     )
 
-    sid_index = read_catalog(data, category, "index")
-    sids = {int(item): "".join(tokens) for item, tokens in sid_index.items()}
-    texts = read_item_text(data, category, sid_index)
-    train = read_split(data, category, "train")
-    valid = read_split(data, category, "valid")
-    tasks = training_rows(train, sids, texts, data, seed, args.annotations)
-    if train_args.process_index == 0:
-        print({task: len(rows) for task, rows in tasks.items()})
-
-    model, tokenizer = load_model_and_tokenizer(cfg["model"], sid_index)
+    paths = alignment_paths(data, category)
+    sid_index = json.loads(paths["index_file"].read_text(encoding="utf-8"))
+    model, tokenizer = load_model_and_tokenizer(cfg["model"], sid_index, options["bf16"])
     max_length = cfg["model"]["max_length"]
+    tasks, valid = alignment_datasets(paths, tokenizer, max_length, category, seed)
+    if args.annotations:
+        tasks.extend(annotation_datasets(args.annotations, data, category, sid_index, tokenizer, max_length))
+    if train_args.process_index == 0:
+        print(f"SID index: {paths['index_file']}, seed={seed}, batch={cfg['training']['batch_size']}, "
+              f"grad_accum={train_args.gradient_accumulation_steps}, lr={train_args.learning_rate}")
+        print([(type(task).__name__, len(task)) for task in tasks], flush=True)
+
     trainer = Trainer(
         model=model,
         args=train_args,
-        train_dataset=training_dataset(tasks, tokenizer, max_length),
-        eval_dataset=InstructionDataset(
-            sequence_rows(valid, sids, data["max_history"]), PROMPTS["seqrec"][:2],
-            tokenizer, max_length, sample_prompt=False,
-        ),
-        data_collator=DataCollatorForSeq2Seq(tokenizer),
+        train_dataset=ConcatDataset(tasks),
+        eval_dataset=valid,
+        data_collator=DataCollatorForSeq2Seq(tokenizer, pad_to_multiple_of=8),
         processing_class=tokenizer,
     )
     trainer.train()

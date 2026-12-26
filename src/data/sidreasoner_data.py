@@ -2,7 +2,7 @@
 SIDReasoner 训练/评估数据集
 
 原样迁移自 SIDReasoner 官方仓库的 data_Qwen3.py
-(https://github.com/HappyPointer/SIDReasoner), 仅添加本说明头。
+(https://github.com/HappyPointer/SIDReasoner)。
 包含多任务 SID-语言对齐所需的全部数据集类:
 - SFTData / SidSFTDataset / EvalSidDataset: 序列推荐(title/SID 两种形式)
 - SidItemFeatDataset: sid2title / title2sid 翻译任务
@@ -279,6 +279,15 @@ class SFTData(Dataset):
  
 
 class SidSFTDataset(Dataset):
+    system_prompt = (
+        "Below is an instruction that describes a task, paired with an input that provides further context. "
+        "Write a response that appropriately completes the request. Can you predict the next possible item that the user may expect?"
+    )
+    user_prompt = (
+        "The user has interacted with items {history} in chronological order. "
+        "Can you predict the next possible item that the user may expect?"
+    )
+
     def __init__(
         self,
         train_file,
@@ -324,13 +333,13 @@ class SidSFTDataset(Dataset):
         target_item = str(row['item_sid'])
         target_item_sid = row["item_sid"]
         last_history_item_sid = row['history_item_sid'][-1] if row['history_item_sid'] else None
-        return {"input": f"The user has interacted with items {history} in chronological order. Can you predict the next possible item that the user may expect?",
+        return {"input": self.user_prompt.format(history=history),
                 "output": target_item.strip(),
                 "history_str": history_str,
                 "dedup": target_item_sid == last_history_item_sid}
     
     def pre(self, idx):
-        instruction = "Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. Can you predict the next possible item that the user may expect?"
+        instruction = self.system_prompt
         history = self.get_history(self.data.iloc[idx])
         target_item = history["output"]
 

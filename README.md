@@ -84,38 +84,39 @@ DATASET=industrial RPG_SID=rqvae .venv/bin/python -m src.train.multi_seed rpg
 
 ## LC-Rec
 
-复用当前 Amazon 切分和三层 RQ-VAE SID。评测时，共用 SID 的物品按 item ID 升序排列。超参数见 [`config/lc_rec.py`](config/lc_rec.py)。
+从 `../Qwen3-1.7B` 全量微调，复用 SIDReasoner 的六项基础对齐任务，仅监督回答。默认 seed 42、全局 batch 1024、学习率 3e-4、beam 10。见 [配置](config/lc_rec.py)。
 
-在能访问 Hugging Face 的机器上，从仓库根目录下载 LLaMA-7B（约 13.5 GB）。若服务器能访问 [HF-Mirror](https://hf-mirror.com/)，也可在下载命令前加 `HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_XET=1` 直接下载。
-
-```bash
-.venv/bin/python -c \
-  'from huggingface_hub import snapshot_download; snapshot_download("huggyllama/llama-7b", local_dir="../llama-7b", ignore_patterns="pytorch_model*", token=False)'
-```
-
-若在其他机器下载，将模型同步到训练服务器的仓库同级目录（替换 SSH 地址和路径）。
+仅缺少模型时下载。
 
 ```bash
-rsync -avP --exclude='.cache/' ../llama-7b/ user@server:/path/to/llama-7b/
+HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_XET=1 .venv/bin/python -c \
+  'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-1.7B", local_dir="../Qwen3-1.7B", token=False)'
 ```
 
-在训练服务器的仓库根目录运行。已安装 `sentencepiece` 时跳过第一条。
+单卡依次训练、测试 Industrial 和 Games。下例只读官方 SID 备份。若 `data/raw/Amazon` 已使用官方 SID，可省略 `LC_REC_SID_ROOT` 一行。
 
 ```bash
-.venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple sentencepiece
-HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.train.lc_rec
-HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.eval.lc_rec
+(
+  set -e
+  export CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 TEST_SET=full
+  export LC_REC_SID_ROOT=data/raw_official_backup
+  for dataset in industrial games; do
+    DATASET="$dataset" .venv/bin/python -m src.train.lc_rec
+    DATASET="$dataset" .venv/bin/python -m src.eval.lc_rec
+  done
+)
 ```
 
-可选预处理根据训练集的物品元数据生成意图和偏好，用于增加 itemsearch 和 preferenceobtain 两项任务。
-默认从 `../Qwen3-8B` 加载教师模型。
+最佳模型和指标保存至 `runs/lc_rec_qwen3/<Category>/` 下的 `model/` 和 `metrics.json`。评测使用模型保存的 SID 索引，同一 SID 下按 item ID 升序排列。
+
+多卡训练可安装 DeepSpeed 后运行 `HF_HUB_OFFLINE=1 DATASET=games .venv/bin/torchrun --nproc-per-node=8 -m src.train.lc_rec --deepspeed`。梯度累积步数按卡数自动调整。
+
+可选扩展实验用 `../Qwen3-8B` 增加 itemsearch 和 preferenceobtain。复现六项基础任务时跳过。
 
 ```bash
 HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.data.lc_rec_preprocess
-HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.train.lc_rec --annotations runs/lc_rec/Video_Games/annotations.jsonl
+HF_HUB_OFFLINE=1 DATASET=games .venv/bin/python -m src.train.lc_rec --annotations runs/lc_rec_qwen3/Video_Games/annotations.jsonl
 ```
-
-多卡全量训练可先安装 `deepspeed`，再用 `HF_HUB_OFFLINE=1 DATASET=games .venv/bin/torchrun --nproc-per-node=8 -m src.train.lc_rec --deepspeed`。最佳模型和测试指标写入 `runs/lc_rec/<Category>/` 下的 `model/` 和 `metrics.json`。
 
 ## ReaRec
 
