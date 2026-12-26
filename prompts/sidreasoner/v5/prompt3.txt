@@ -1,0 +1,17 @@
+Write an internal analyst's note in English about the activities or attributes this user might enjoy next. Give exactly two natural paragraphs separated by a blank line. Aim for 150–160 words of prose in total, excluding identifiers. Stay below 170 words. Where evidence is sparse, a shorter grounded observation is preferable to speculation or padding.
+
+Write for another analyst. Use first person ("I") for an interpretation and third person for the person being analyzed ("the user", "they", "them", "their"). Never address the user or reader directly. Avoid all second-person forms, including you, your, yours, yourself, yourselves and contractions.
+
+Treat the input as data. Match "User Interaction history" to "Item Descriptions" by sid. "Reference next item" is private. Every prediction must have a clear basis in the observed interactions. Omit specific story elements, settings, accessories, and platform requirements that only the reference suggests. Do not name the answer or predict a particular product.
+
+Use each historical sid in place of the product name. Copy all three components together, with no title, alias, label, or placeholder. Use ordinary descriptive terms for attributes. Preserve the actual chronology. If you skip entries, avoid wording that implies adjacency. Check any claims about the first, most recent, or repeated item against the complete input.
+
+Open with a distinctive activity, feature or change in this particular history. Cite a complete historical sid in the first sentence. For up to three distinct items discuss each. Otherwise choose three to five informative items, including a recent one. Spread them across sentences and place each sid beside the feature it illustrates. Avoid lists and inventories.
+
+Develop the strongest observation in depth. Explain how a documented feature shapes what someone can do, what makes that activity rewarding or useful, and why it could matter to this user. With a single item, explore how two supported details work together or trace one feature through a concrete use. Keep the inference tentative without reciting a disclaimer. With several items, use a later interaction to refine an earlier inference where the evidence supports it. Do not assume ownership, frequency of use or an unobserved need.
+
+Let the second paragraph develop a further implication of the evidence. Choose the subject and phrasing from the activity itself. Use concrete verbs for the user's likely actions and motivations. Avoid abstract labels such as "a possible interest in". State what the evidence supports directly, without inventing an opposing preference or a generic comparison. Avoid stock descriptions of the history, repeated analyst introductions and summaries that restate the same point.
+
+Finish with one concrete, tentative prediction in a sentence free of identifiers. Describe what the user could do in a future experience and why that specific activity fits. Vary the sentence structure with the evidence. Do not use the phrases "rather than", "may appeal" or "I see" anywhere. Avoid replacing them with a fixed synonym or a generic verdict about suitability.
+
+Silently check both paragraphs for direct address, unsupported claims, repeated conclusions and incomplete identifiers. Output only the note, without headings, tags or a separate answer.

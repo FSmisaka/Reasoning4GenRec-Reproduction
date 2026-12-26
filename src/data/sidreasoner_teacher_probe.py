@@ -199,7 +199,7 @@ def metrics(field, value, row, tok, think_limit=256):
     result.update(
         history_coverage=len(allowed.intersection(ids)) / len(allowed),
         history_opening=bool(re.match(r"(?:the|your|this) history\b", text, re.I)),
-        rather_than=bool(re.search(r"\brather than\b", text, re.I)),
+        rather_than=bool(re.search(r"\brather\s+than\b", text, re.I)),
         history_title_match=any(
             len(title.strip()) >= 6 and title.strip().casefold() in text.casefold()
             for title in ast.literal_eval(row.get("history_item_title", "[]"))
@@ -208,6 +208,10 @@ def metrics(field, value, row, tok, think_limit=256):
     if field == P3:
         last = SID.findall(last_sentence)
         result.update(
+            prose_words=len(SID.sub(" ", text).split()),
+            may_appeal=bool(re.search(r"\bmay\s+appeal\b", text, re.I)),
+            i_see_anywhere=bool(re.search(r"\bi\s+see\b", text, re.I)),
+            the_opening=bool(re.match(r"the\b", text, re.I)),
             history_sid_in_first=bool(parts and allowed.intersection(SID.findall(parts[0]))),
             you_might_last=bool(re.match(r"you might\b", last_sentence, re.I)),
             over_think_budget=len(tok.encode(f"<think>\n{text}\n</think>", add_special_tokens=False).ids) > think_limit,
@@ -249,33 +253,43 @@ def summarize(pairs, field, label):
         stats.update(last_opening=top, last_opening_rate=count / len(rows))
     if field == P3:
         second = Counter()
+        phrases = Counter()
         for text in texts:
+            # Count each phrase once per note, without joining across SIDs or sentences.
+            note_phrases = set()
+            for fragment in re.split(r"[.!?\n]", SID.sub(".", text)):
+                words = re.findall(r"[a-z]+(?:['’][a-z]+)*", fragment.lower())
+                note_phrases.update(" ".join(words[i:i+4]) for i in range(len(words) - 3))
+            phrases.update(sorted(note_phrases))
             paragraphs = re.split(r"\n\s*\n", text.strip())
             if len(paragraphs) > 1:
                 words = SID.sub("SID", paragraphs[1]).lower().split()
                 second[" ".join(words[:2]).rstrip(",.:")] += 1
         top, count = second.most_common(1)[0] if second else ("", 0)
         stats.update(second_opening=top, second_opening_rate=count / len(rows))
+        top, count = phrases.most_common(1)[0] if phrases else ("", 0)
+        stats.update(top_fourgram=top, top_fourgram_rate=count / len(rows))
     return stats
 
 
 class Probe:
     """Reuse the production payloads and validators, retaining the first answer only."""
 
-    def __init__(self, client, url, db):
+    def __init__(self, client, url, db, model=teacher.LUNA):
         self.client, self.url, self.db = client, url, db
+        self.model = model
         db.execute("CREATE TABLE IF NOT EXISTS replies (key TEXT PRIMARY KEY, text TEXT, error TEXT)")
         self.calls = 0
         self.hits = 0
 
     def request(self, messages):
-        key = teacher.fingerprint([teacher.LUNA, self.url, messages])
+        key = teacher.fingerprint([self.model, self.url, messages])
         cached = self.db.execute("SELECT text, error FROM replies WHERE key=?", (key,)).fetchone()
         if cached:
             self.hits += 1
             return cached
         self.calls += 1
-        reply = self.client.chat.completions.create(model=teacher.LUNA, messages=messages)
+        reply = self.client.chat.completions.create(model=self.model, messages=messages)
         try:
             text, error = teacher.reply_text(reply), None
         except ValueError as exc:
@@ -339,8 +353,11 @@ def print_stats(field, label, v, think_limit):
         print(f"           The/This/Your history 开头 {v['history_opening']:.1%}  rather than {v['rather_than']:.1%}  "
               f"末句最常见前两词 {v['last_opening']!r} {v['last_opening_rate']:.1%}")
     if field == P3:
+        print(f"           正文约 {v['prose_words']:.1f} 词  The 开头 {v['the_opening']:.1%}  "
+              f"全文 I see {v['i_see_anywhere']:.1%}  may appeal {v['may_appeal']:.1%}  "
+              f"最常见连续四词 {v['top_fourgram']!r} {v['top_fourgram_rate']:.1%}")
         print(f"           首句有历史 SID {v['history_sid_in_first']:.1%}  末句有 SID {v['sid_in_last']:.1%}  "
-              f"仅末句有 SID {v['sids_only_in_last']:.1%}  I see {v['i_see']:.1%}  末句 You might {v['you_might_last']:.1%}")
+              f"仅末句有 SID {v['sids_only_in_last']:.1%}  I see 开头 {v['i_see']:.1%}  末句 You might {v['you_might_last']:.1%}")
         print(f"           含思考标签超过 {think_limit} tokens {v['over_think_budget']:.1%}  "
               f"第二段最常见前两词 {v['second_opening']!r} {v['second_opening_rate']:.1%}")
     elif field == P4:
@@ -391,6 +408,7 @@ def main(argv=None):
     data = cfg["data"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", choices=data["categories"], default="games")
+    parser.add_argument("--model", default=teacher.LUNA, help="候选模型名，仅影响探针请求、缓存和报告，不改变对照语料")
     parser.add_argument("--corpus", choices=("items", "sequences"), help="默认 sequences，指定 Prompt 1/2 时默认 items")
     parser.add_argument("--samples", type=int, default=20, help="样本总数，商品随机抽样，序列按历史长度分层")
     parser.add_argument("--seed", type=int, default=42)
@@ -402,6 +420,9 @@ def main(argv=None):
     parser.add_argument("--tokenizer", type=Path)
     parser.add_argument("--output", type=Path, default=Path("results/sidreasoner_teacher_probe"))
     args = parser.parse_args(argv)
+    args.model = args.model.strip()
+    if not args.model:
+        parser.error("--model 不能为空")
     if args.samples <= 0:
         parser.error("--samples 必须大于 0")
     prompt_paths = (args.prompt1, args.prompt2, args.prompt3, args.prompt4)
@@ -455,7 +476,7 @@ def main(argv=None):
     tok, tokenizer_path = load_tokenizer(cfg, category, indices, args.tokenizer, pairs)
     url = os.environ.get("SIDREASONER_TEACHER_BASE_URL", teacher.DEFAULT_BASE_URL).strip()
     out = args.output / args.dataset
-    manifest = dict(model=teacher.LUNA, seed=args.seed, rows=selected, tokenizer=tokenizer_path,
+    manifest = dict(model=args.model, seed=args.seed, rows=selected, tokenizer=tokenizer_path,
                     prompt3=prompts[2], prompt4=prompts[3], index=teacher.fingerprint(indices),
                     baselines={k: str(v) for k, v in paths.items()})
     if is_items:
@@ -466,12 +487,12 @@ def main(argv=None):
         if not url:
             parser.error("SIDREASONER_TEACHER_BASE_URL 为空")
         limit = args.samples * sum(map(bool, prompts))
-        print(f"本次最多 {limit} 次 API 请求，无自动重试。", flush=True)
+        print(f"候选模型 {args.model}，本次最多 {limit} 次 API 请求，无自动重试。", flush=True)
         with (
             teacher.teacher_client(url, teacher.teacher_api_key(), max_retries=0) as client,
             closing(sqlite3.connect(out / "probe.sqlite3")) as db,
         ):
-            probe = Probe(client, url, db)
+            probe = Probe(client, url, db, args.model)
             for i, pair in enumerate(pairs, 1):
                 probe.run(pair, prompts, indices, items)
                 print(f"[{i}/{len(pairs)}] API {probe.calls}  缓存 {probe.hits}  {pair['errors'] or 'OK'}", flush=True)

@@ -29,6 +29,21 @@ def test_voice_markers(word):
     assert scores["history_opening"] and scores["history_sid_in_first"]
 
 
+def test_template_phrases_count_notes_not_occurrences():
+    tok = Tokenizer(models.WordLevel({"?": 0}, unk_token="?"))
+    row = {"history_item_sid": repr([A]), "item_sid": B}
+    texts = [f"The {A} may appeal. I see a pattern. I see a pattern.", "I see a pattern.", "I seek variety."]
+    pairs = []
+    for text in texts:
+        metrics = probe.metrics(probe.P3, text, row, tok)
+        pairs.append({"metrics": {"v": {probe.P3: metrics}}, "outputs": {"v": {probe.P3: text}}})
+    stats = probe.summarize(pairs, probe.P3, "v")
+    assert stats["top_fourgram"] == "i see a pattern"
+    assert stats["top_fourgram_rate"] == stats["i_see_anywhere"] == 2/3
+    assert stats["the_opening"] == stats["may_appeal"] == stats["i_see"] == 1/3
+    assert stats["prose_words"] == (11 + 4 + 3) / 3
+
+
 def test_item_metrics():
     tok = Tokenizer(models.WordLevel({"?": 0}, unk_token="?"))
     row = {"title": "Game title", "item_sid": A}
@@ -127,6 +142,7 @@ def experiment(tmp_path, monkeypatch):
         prompt = messages[0]["content"]
         payload = json.loads(messages[1]["content"])
         calls.append((prompt, payload))
+        assert model == expected_model
         if prompt == "p4":
             text = A * len(payload["User interaction history"]) + B
         elif prompt == "bad":
@@ -144,8 +160,14 @@ def experiment(tmp_path, monkeypatch):
     monkeypatch.setattr(teacher, "teacher_client", client)
     output = tmp_path / "results"
 
-    def run(p3=None, p4=None, n=4):
+    expected_model = teacher.LUNA
+
+    def run(p3=None, p4=None, n=4, model=None):
+        nonlocal expected_model
+        expected_model = model or teacher.LUNA
         args = ["--samples", str(n), "--output", str(output), "--tokenizer", str(tok)]
+        if model:
+            args.extend(["--model", model])
         if p3 or p4:
             args.append("--generate")
         for flag, text in (("--prompt3", p3), ("--prompt4", p4)):
@@ -157,11 +179,21 @@ def experiment(tmp_path, monkeypatch):
         for path in output.rglob("summary.json"):
             report = json.loads(path.read_text())
             meta = report["run"]
-            if (meta["prompt3"], meta["prompt4"], len(meta["rows"])) == (p3, p4, n):
+            if (meta["prompt3"], meta["prompt4"], len(meta["rows"]), meta["model"]) == (p3, p4, n, expected_model):
                 return report
         pytest.fail("missing probe report")
 
     return run, calls, output
+
+
+def test_model_override_keeps_baselines_and_separates_cache(experiment):
+    run, _, _ = experiment
+    initial = run("p3")["run"]
+    changed = run("p3", model="another-model")["run"]
+    assert changed["api_calls"] == 4
+    assert changed["baselines"] == initial["baselines"]
+    assert run("p3", model="another-model")["run"]["cache_hits"] == 4
+    assert run("p3")["run"]["cache_hits"] == 4
 
 
 def test_paired_sampling_chaining_and_cache(experiment):
