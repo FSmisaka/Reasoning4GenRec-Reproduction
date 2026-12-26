@@ -14,6 +14,39 @@ A = "<a_1><b_2><c_3>"
 B = "<a_4><b_5><c_6>"
 
 
+@pytest.mark.parametrize("word", ["YOU", "You’re", "you'll", "your", "yours", "yourself", "yourselves"])
+def test_voice_markers(word):
+    tok = Tokenizer(models.WordLevel({"?": 0}, unk_token="?"))
+    row = {"history_item_sid": repr([A]), "item_sid": B}
+    for field in (probe.P3, probe.P4):
+        text = f"I noticed {A}. The user likes games for young players. They enjoy variety."
+        scores = probe.metrics(field, text, row, tok)
+        assert scores["first_person"] and scores["user_reference"] and not scores["second_person"]
+        scores = probe.metrics(field, text + f" {word}.", row, tok)
+        assert scores["second_person"] and scores["second_person_last"]
+    scores = probe.metrics(probe.P3, f"Your history starts with {A}. They may enjoy it.", row, tok)
+    assert scores["second_person"] and not scores["second_person_last"]
+    assert scores["history_opening"] and scores["history_sid_in_first"]
+
+
+def test_item_metrics():
+    tok = Tokenizer(models.WordLevel({"?": 0}, unk_token="?"))
+    row = {"title": "Game title", "item_sid": A}
+    analysis = dict(detailed_description="One. Two.", use_cases=["Game", "Relax"],
+                    target_audience=["Younger players"], key_features=["Customize your team", "B", "C"],
+                    related_keywords=[])
+    scores = probe.metrics(probe.P1, analysis, row, tok)
+    assert scores["second_person"] and scores["key_features_second_person"]
+    assert not scores["target_audience_second_person"]
+    assert scores["description_length_ok"] and scores["key_features_count_ok"] and scores["use_cases_count_ok"]
+    assert not scores["complete"] and not scores["related_keywords_count_ok"]
+    scores = probe.metrics(probe.P2, f"{B} is Game Title. Your turn.", row, tok)
+    assert scores["title_match"] and scores["unexpected_sid"] and scores["second_person"]
+    assert not scores["item_sid_present"] and not scores["at_least_10_sentences"]
+    scores = probe.metrics(probe.P2, (A + ". ") * 10, row, tok)
+    assert scores["item_sid_count"] == 10 and scores["at_least_10_sentences"]
+
+
 def test_metrics_and_repeated_target():
     tok = Tokenizer(models.WordLevel({"?": 0}, unk_token="?"))
     tok.add_tokens(["<a_1>", "<b_2>", "<c_3>"])
@@ -33,6 +66,8 @@ def test_metrics_and_repeated_target():
     assert not score(probe.P4, f"{A}, {B}. {A}")["ordered_history"]
     assert not score(probe.P4, f"{A}, {A}, {B}.")["target_after_history"]
     assert score(probe.P4, f"{A}, {A}, {B}. Then {A}.")["target_after_history"]
+    assert not score(probe.P4, f"{A}, {A}, {B}. Then {A} and {B}.")["target_final_sid"]
+    assert score(probe.P4, f"{A}, {A}, {B}. {A} fits.")["target_final_sid"]
     assert score(probe.P4, f"{A}, {A}, {B}. Then {A}.")["target_at_end"]
     assert not score(probe.P4, f"{A}, {A}, {B}. {A} fits.")["target_at_end"]
 
@@ -50,6 +85,8 @@ def test_second_paragraph_and_budget():
     stats = probe.summarize(pairs, probe.P3, "v")
     assert stats["second_opening"] == "taken together"
     assert stats["second_opening_rate"] == 2/3
+    assert stats["last_opening"] == "taken together,"
+    assert stats["last_opening_rate"] == 2/3
     assert stats["history_title_match"] == 1/3
     assert not stats["over_think_budget"]
 
@@ -170,3 +207,71 @@ def test_official_alternate_sids_only_affect_scoring(experiment, tmp_path):
     with pytest.raises(ValueError, match="不一致"):
         run("changed")
     assert not calls
+
+
+def test_item_probe_offline_chaining_and_cache(experiment, tmp_path, monkeypatch):
+    _, _, output = experiment
+    idx = tmp_path / "data/index/Video_Games.index.json"
+    saved = {key: ["Old"] for key in teacher.ANALYSIS_KEYS}
+    fresh = {key: ["New"] for key in teacher.ANALYSIS_KEYS}
+    for label, sid in (("official", B), (teacher.LUNA, A)):
+        path = teacher.teacher_data_paths(idx, label)[0]
+        path.write_text(json.dumps({"0": {
+            "title": "Game", "index": sid if label == "official" else json.loads(idx.read_text())["0"],
+            probe.P1: saved, probe.P2: sid + " improves your game.",
+        }}))
+    calls = []
+
+    def create(model, messages):
+        prompt = messages[0]["content"]
+        payload = json.loads(messages[1]["content"])
+        calls.append((prompt, payload))
+        if prompt.startswith("p1"):
+            assert "Return a JSON object" in prompt and payload["Title"] == "Game"
+            text = json.dumps(fresh)
+        elif prompt.startswith("bad"):
+            text = "invalid JSON"
+        else:
+            assert prompt == "describe " + A and payload["SID_index"] == A
+            text = f"{A} is a game."
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason="stop")])
+
+    @contextmanager
+    def client(url, key, max_retries):
+        assert max_retries == 0
+        yield SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    monkeypatch.setattr(teacher, "teacher_client", client)
+
+    def run(p1=None, p2=None):
+        args = ["--samples", "1", "--output", str(output), "--tokenizer", str(tmp_path / "tokenizer.json")]
+        args.extend(["--generate"] if p1 or p2 else ["--corpus", "items"])
+        for n, value in enumerate((p1, p2), 1):
+            if value:
+                path = tmp_path / f"p{n}.txt"
+                path.write_text(value)
+                args.extend([f"--prompt{n}", str(path)])
+        probe.main(args)
+        for path in output.rglob("summary.json"):
+            report = json.loads(path.read_text())
+            if (report["run"]["prompt1"], report["run"]["prompt2"]) == (p1, p2):
+                return report
+        pytest.fail("missing item report")
+
+    baseline = run()
+    assert not calls and baseline["run"]["rows"] == ["0"]
+    for label in ("official", "luna"):
+        scores = baseline["metrics"][probe.P2]["all"][label]
+        assert scores["item_sid_present"] and not scores["unexpected_sid"] and scores["second_person"]
+    assert run("p1")["run"]["api_calls"] == 1
+    both = run("p1", "describe {index}")
+    assert both["run"]["api_calls"] == both["run"]["cache_hits"] == 1
+    assert calls[-1][1]["Enrichment from Stage 1"] == fresh
+    assert run(p2="describe {index}")["run"]["api_calls"] == 1
+    assert calls[-1][1]["Enrichment from Stage 1"] == saved
+    with pytest.raises(SystemExit, match="未通过"):
+        run("bad", "describe {index}")
+    assert len(calls) == 4
+    with pytest.raises(SystemExit):
+        probe.main(["--prompt1", "missing", "--prompt3", "missing", "--generate"])
+    assert len(calls) == 4
